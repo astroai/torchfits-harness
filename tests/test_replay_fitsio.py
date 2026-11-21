@@ -21,7 +21,6 @@ fitsio = pytest.importorskip("fitsio")
 
 import torchfits  # noqa: E402
 import torchfits.table as tf_table  # noqa: E402
-from astropy.io import fits  # noqa: E402
 
 
 def test_fitsio_written_table_reads_with_metadata(tmp_path: Path) -> None:

@@ -157,9 +157,18 @@ def test_dataview_dtype_respects_unsigned_convention(tmp_path):
 def test_hdulist_rejects_write_modes(tmp_path):
     path = tmp_path / "m.fits"
     torchfits.write(str(path), torch.zeros(2, 2), overwrite=True)
-    # open_hdulist wraps the ValueError in RuntimeError with the reason.
-    with pytest.raises(RuntimeError, match="mode='r' only"):
-        torchfits.open(str(path), mode="w")
+    # Since 1.3.2 (torchfits b2342f4; changelog 1.3.2rc1 "Raise argument
+    # errors from open(mode=) ... as is") the argument ValueError is no longer
+    # wrapped in RuntimeError. Every write mode is refused and the file is
+    # left untouched.
+    before = path.read_bytes()
+    for mode in ("w", "update", "append", "rb+", "ostream"):
+        with pytest.raises(ValueError, match="mode='r' only") as excinfo:
+            torchfits.open(str(path), mode=mode)
+        assert not isinstance(excinfo.value, RuntimeError)
+    assert path.read_bytes() == before
+    with torchfits.open(str(path), mode="r") as hdul:
+        assert len(hdul) == 1
 
 
 def test_shared_hdulist_reads_across_threads(tmp_path):

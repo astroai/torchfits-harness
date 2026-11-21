@@ -41,6 +41,47 @@ def test_read_path_with_literal_bracket_in_directory(tmp_path):
     assert hdr["NAXIS"] == 2
 
 
+def _exception_chain(exc):
+    chain = []
+    while exc is not None and all(exc is not seen for seen in chain):
+        chain.append(exc)
+        exc = exc.__cause__ or exc.__context__
+    return chain
+
+
+def _shell_canary(tmp_path, monkeypatch):
+    """A canary directory plus PATH shims that drop a file there when run.
+
+    The payloads call ``echo`` / ``ls`` / ``id`` / ``sh`` / ``touch``; with the
+    shims first on PATH, any spawned shell that resolves one of them leaves a
+    file behind. ``echo`` is also a shell builtin, so callers additionally
+    check the captured fd output for its text.
+    """
+    canary = tmp_path / "canary"
+    shims = tmp_path / "shims"
+    canary.mkdir()
+    shims.mkdir()
+    for tool in ("echo", "ls", "id", "sh", "bash", "touch", "cat"):
+        shim = shims / tool
+        shim.write_text(f"#!/bin/sh\n: > '{canary}/{tool}'\n")
+        shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shims}{os.pathsep}{os.environ['PATH']}")
+    return canary
+
+
+_INJECTION_READERS = {
+    "read": lambda p: torchfits.read(p),
+    "read(mmap=False)": lambda p: torchfits.read(p, mmap=False),
+    "read_tensor": lambda p: torchfits.read_tensor(p),
+    "read_header": lambda p: torchfits.read_header(p, 0),
+    "read_num_hdus": lambda p: torchfits.read_num_hdus(p),
+    "open": lambda p: torchfits.open(p),
+    "HDUList.fromfile": lambda p: torchfits.HDUList.fromfile(p),
+    "table.read": lambda p: torchfits.table.read(p, hdu=1),
+    "insert_hdu": lambda p: torchfits.insert_hdu(p, torch.zeros(2, 2), index=1),
+}
+
+
 @pytest.mark.parametrize(
     "filename",
     [
@@ -59,20 +100,75 @@ def test_read_path_with_literal_bracket_in_directory(tmp_path):
         "! \tSh://id",
     ],
 )
-def test_security_cve_cfitsio_command_injection(filename):
-    """Every CFITSIO open rejects native command-injection syntax.
+def test_security_cve_cfitsio_command_injection(filename, tmp_path, monkeypatch, capfd):
+    """No public entry point executes CFITSIO pipe / ``sh://`` filenames.
 
-    Exercise the raw extension as well as the Python façade: pipe and
-    ``sh://`` rejection belongs to the native CFITSIO boundary, while the
-    Python guard owns network address classification.
+    The native guard (``check_fits_filename_security``) still rejects every
+    such name before CFITSIO sees it; the raw extension is exercised as well
+    as the Python facade, since pipe and ``sh://`` rejection belongs to the
+    native CFITSIO boundary. Since 1.3.2 (torchfits 0ae0f60 and 151225d;
+    changelog 1.3.2rc1 "Behaviour changes": a missing local file raises
+    ``FileNotFoundError``, also a ``RuntimeError``, on every route) a *missing*
+    local path is reported as ``FileNotFoundError`` raised from that guard's
+    "Security Error"; when a file of that literal name exists, the guard's
+    error surfaces directly and the file is never opened.
+
+    The payloads target a canary under tmp_path (not /tmp/pwned) and PATH shims
+    for the commands they name; nothing may run, on any route, in either state.
     """
-    with pytest.raises(RuntimeError, match="Security Error"):
-        torchfits.read(filename)
-
     import torchfits._C as native
+    from torchfits.cli.main import main as cli_main
 
+    canary = _shell_canary(tmp_path, monkeypatch)
+    filename = filename.replace("/tmp/pwned", str(canary / "pwned"))
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+
+    # 1. The file does not exist.
+    for label, call in _INJECTION_READERS.items():
+        # read_header reports open failures as OSError (its documented type).
+        with pytest.raises((RuntimeError, OSError)) as excinfo:
+            call(filename)
+        chain = _exception_chain(excinfo.value)
+        if "Security Error" not in str(excinfo.value):
+            # The only other allowed outcome is the missing-file report: either
+            # raised from the native guard's rejection, or (open/HDUList and
+            # the HDU editors) from a Python existence check made before any
+            # native open.
+            assert isinstance(excinfo.value, FileNotFoundError), (label, chain)
+            assert "FITS file not found" in str(excinfo.value), (label, chain)
+            assert all(
+                "Security Error" in str(exc) or "FITS file not found" in str(exc)
+                for exc in chain
+            ), f"{label}: {filename!r} reached an open: {chain!r}"
     with pytest.raises(RuntimeError, match="Security Error"):
         native.open_fits_file(filename, "r")
+    assert os.listdir(work) == [], "a rejected read created a file"
+
+    # 2. A valid FITS file exists under the literal hostile name: the guard
+    # must still refuse it rather than open (or execute) anything.
+    literal = work / filename
+    literal.parent.mkdir(parents=True, exist_ok=True)
+    fits.PrimaryHDU(np.zeros((2, 2), dtype=np.float32)).writeto(work / "ok.fits")
+    literal.write_bytes((work / "ok.fits").read_bytes())
+    original = literal.read_bytes()
+    for label, call in _INJECTION_READERS.items():
+        with pytest.raises((RuntimeError, OSError), match="Security Error"):
+            call(filename)
+    with pytest.raises(RuntimeError, match="Security Error"):
+        native.open_fits_file(filename, "r")
+    for argv in (["info", filename], ["header", filename], ["stats", filename]):
+        assert cli_main(argv) != 0, argv
+    assert literal.read_bytes() == original
+
+    # 3. Nothing executed: no shim ran, no builtin echo/id output, and the
+    # canary target of the touch payloads does not exist.
+    assert sorted(os.listdir(canary)) == []
+    out, err = capfd.readouterr()
+    lines = {line.strip() for line in (out + err).splitlines()}
+    assert "pwned" not in lines
+    assert not any(line.startswith("uid=") for line in lines)
 
 
 # Every native entry point in torchfits._cpp._PATH_FIRST -- i.e. every symbol
@@ -183,11 +279,15 @@ def test_forced_overwrite_prefix_allowed():
     # unfailable: the guard raises HttpBlockedError (an OSError, not a
     # RuntimeError), so a block landed in the swallowing branch and passed.
     # Assert the *failure shape* instead -- CFITSIO's open error, not a block.
-    with pytest.raises(Exception) as excinfo:  # noqa: B017 - type is asserted below
+    # Since 1.3.2 (torchfits 0ae0f60, 151225d) the missing file is reported as
+    # FileNotFoundError (also a RuntimeError) raised from that open error.
+    with pytest.raises(FileNotFoundError) as excinfo:
         torchfits.read("!nonexistent_file.fits")
-    message = str(excinfo.value)
-    assert "security" not in message.lower(), f"path was blocked, not opened: {message}"
-    assert "Could not open FITS file" in message, message
+    assert isinstance(excinfo.value, RuntimeError)
+    assert "FITS file not found: !nonexistent_file.fits" in str(excinfo.value)
+    chain = [str(exc) for exc in _exception_chain(excinfo.value)]
+    assert not any("security" in m.lower() for m in chain), f"path was blocked: {chain}"
+    assert any("Could not open FITS file" in m for m in chain), chain
 
 
 @pytest.mark.performance
@@ -214,12 +314,16 @@ def test_valid_filenames_allowed():
     that blocked *every* path fell into the final branch and the test still
     passed -- verified by forcing every guard to raise. It now asserts the
     failure shape: CFITSIO's open error, with no security text anywhere.
+    Since 1.3.2 (torchfits 0ae0f60, 151225d) that open error is the cause of
+    the FileNotFoundError (also a RuntimeError) reported for a missing file.
     """
-    with pytest.raises(Exception) as excinfo:  # noqa: B017 - type is asserted below
+    with pytest.raises(FileNotFoundError) as excinfo:
         torchfits.read("nonexistent_file.fits")
-    message = str(excinfo.value)
-    assert "security" not in message.lower(), f"path was blocked, not opened: {message}"
-    assert "Could not open FITS file" in message, message
+    assert isinstance(excinfo.value, RuntimeError)
+    assert "FITS file not found: nonexistent_file.fits" in str(excinfo.value)
+    chain = [str(exc) for exc in _exception_chain(excinfo.value)]
+    assert not any("security" in m.lower() for m in chain), f"path was blocked: {chain}"
+    assert any("Could not open FITS file" in m for m in chain), chain
 
 
 def test_read_blocks_private_cfitsio_http_url():

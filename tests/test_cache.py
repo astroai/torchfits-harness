@@ -4,9 +4,7 @@ Test caching functionality.
 
 import os
 import tempfile
-import warnings
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
 
 import numpy as np
 import pytest

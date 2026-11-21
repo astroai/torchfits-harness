@@ -117,11 +117,12 @@ def test_successful_overwrite_is_atomic_and_preserves_mode(tmp_path):
 @pytest.mark.parametrize(
     "payload, error, message",
     [
-        # Invalid values are ValueError; wrong types surface as the
-        # RuntimeError wrapper around their TypeError.
+        # Invalid values are ValueError; wrong types are TypeError, raised
+        # unwrapped since torchfits 1.3.2 (d34c6f9, f1df71b) instead of the
+        # RuntimeError wrapper of 1.3.1.
         ([], ValueError, "At least one writable HDU"),
-        ([object()], RuntimeError, "Unsupported HDU item type"),
-        ([{"data": "not a tensor"}], RuntimeError, "must be a torch.Tensor"),
+        ([object()], TypeError, "Unsupported HDU item type"),
+        ([{"data": "not a tensor"}], TypeError, "must be a torch.Tensor"),
         ([{"header": {"OBJECT": "M31"}}], ValueError, "must contain a 'data' tensor"),
     ],
 )
@@ -129,9 +130,11 @@ def test_invalid_hdu_sequences_fail_instead_of_writing_empty_hdus(
     tmp_path, payload, error, message
 ):
     path = tmp_path / "invalid_sequence.fits"
-    with pytest.raises(error, match=message):
+    with pytest.raises(error, match=message) as excinfo:
         torchfits.write(str(path), payload)
+    assert not isinstance(excinfo.value, RuntimeError)
     assert not path.exists()
+    assert list(tmp_path.iterdir()) == [], "a temp file was left behind"
 
 
 def test_table_write_bool_preserved(tmp_path):

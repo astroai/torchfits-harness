@@ -98,14 +98,13 @@ def test_stream_table_accepts_cfitsio_extended_local_path(tmp_path):
     header_fn.assert_not_called()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=RuntimeError,
-    reason="torchfits 1.3.1+: a non-numeric tnull reaches the native schema check "
-    "and raises RuntimeError without naming TNULL (reported upstream)",
-)
 def test_insert_column_rejects_bad_tnull(tmp_path):
-    """A malformed ``tnull`` is caller input: ValueError naming TNULL."""
+    """A malformed ``tnull`` is caller input: ValueError naming TNULL.
+
+    Fixed in torchfits 1.3.2 (1fff4e7, "raise ValueError naming
+    TNULL/TSCAL/TZERO for bad schema numerics"); 1.3.1 raised a RuntimeError
+    from the native schema check without naming TNULL.
+    """
     import numpy as np
     import torch
 
@@ -113,10 +112,13 @@ def test_insert_column_rejects_bad_tnull(tmp_path):
 
     path = str(tmp_path / "t.fits")
     torchfits.write(path, {"A": torch.arange(3, dtype=torch.int16)}, overwrite=True)
-    with pytest.raises(ValueError, match="(?i)tnull"):
+    before = open(path, "rb").read()
+    with pytest.raises(ValueError, match="(?i)tnull") as excinfo:
         torchfits.table.insert_column(
             path, "QUAL", np.zeros(3, dtype=np.int16), format="I", tnull="not-an-int"
         )
+    assert not isinstance(excinfo.value, RuntimeError)
+    assert open(path, "rb").read() == before
 
 
 @pytest.mark.parametrize("reader", ["read", "read_torch"])

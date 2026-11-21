@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import torch
 from astropy.io import fits as afits
 
 import torchfits
@@ -81,14 +82,12 @@ def test_vla_flat_offsets_with_zero_length(tmp_path):
     assert np.array_equal(np.asarray(offsets), np.array([0, 0, 2, 2, 6, 6]))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="torchfits main: read_torch(num_rows=0) returns an empty window for "
-    "fixed-width columns but the VLA route raises 'num_rows must be > 0' "
-    "(regression since 1.3.0; reported upstream)",
-)
 def test_vla_zero_row_window(tmp_path):
+    """num_rows=0 is an empty window on the VLA route too.
+
+    Fixed in torchfits 1.3.2 (59a6b5c, "return typed empty columns for 0-row
+    tables and num_rows=0"); 1.3.0/1.3.1 raised 'num_rows must be > 0' here.
+    """
     rows = [[], [1, 2], [], [4], []]
     path = _write(tmp_path / "vlaw.fits", [_vla_col("V", rows)])
     out = ttable.read_torch(path, hdu=1, start_row=2, num_rows=0)
@@ -244,9 +243,28 @@ def test_empty_table_unknown_column_raises(tmp_path):
 
 
 def test_empty_table_valid_columns_still_empty(tmp_path):
-    path = _write(
-        tmp_path / "empty2.fits",
-        [afits.Column(name="A", format="J", array=np.arange(0, dtype="<i4"))],
-    )
-    assert dict(cpp.read_fits_table(path, 1, ["A"], False)) == {}
-    assert dict(cpp.read_fits_table(path, 1, [], True)) == {}
+    """A 0-row table keeps every requested column, typed as a non-empty read.
+
+    torchfits 1.3.2 (59a6b5c, "Return typed empty columns for 0-row tables
+    and num_rows=0") replaced the 1.3.0 ``{}`` result with typed empty
+    tensors, so the column set and dtypes do not depend on the row count.
+    """
+
+    def cols(n):
+        return [
+            afits.Column(name="A", format="J", array=np.arange(n, dtype="<i4")),
+            afits.Column(name="B", format="D", array=np.arange(n, dtype="<f8")),
+        ]
+
+    empty = _write(tmp_path / "empty2.fits", cols(0))
+    full = _write(tmp_path / "full2.fits", cols(3))
+    for args, names in (((["A"], False), ["A"]), (([], True), ["A", "B"])):
+        got = dict(cpp.read_fits_table(empty, 1, *args))
+        ref = dict(cpp.read_fits_table(full, 1, *args))
+        assert list(got) == names, args
+        for name in names:
+            assert isinstance(got[name], torch.Tensor), (args, name)
+            assert tuple(got[name].shape) == (0,), (args, name)
+            assert got[name].dtype == ref[name].dtype, (args, name)
+    assert got["A"].dtype == torch.int32
+    assert got["B"].dtype == torch.float64
