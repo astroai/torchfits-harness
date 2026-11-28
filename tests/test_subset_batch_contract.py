@@ -273,12 +273,28 @@ def test_batch_info_ignores_a_bracket_directory(tmp_path):
 
 
 def test_batch_info_still_excludes_network_urls(monkeypatch):
+    """Network URLs are never counted as existing files.
+
+    Plain http:// is served by CFITSIO's own driver on every build. https://
+    needs a libcurl-enabled build (the PyPI 1.3.3 wheels have none): there
+    torchfits refuses TLS URLs up front with its documented actionable
+    ValueError, which is the other acceptable outcome for an https list.
+    """
+    from torchfits._io_engine.paths import has_curl_support
+
     monkeypatch.setattr(http_util, "is_internal_url", lambda _u: False)
     monkeypatch.setattr(http_util, "_resolve_public_addrs", lambda _u: ("127.0.0.1",))
     info = torchfits.read_batch_info(
-        ["https://example.test/a.fits", "https://x/b.fits[1]"]
+        ["http://example.test/a.fits", "http://x/b.fits[1]"]
     )
     assert info == {"num_files": 2, "existing_files": 0}
+
+    tls = ["https://example.test/a.fits", "https://x/b.fits[1]"]
+    if has_curl_support():
+        assert torchfits.read_batch_info(tls) == {"num_files": 2, "existing_files": 0}
+    else:
+        with pytest.raises(ValueError, match="libcurl"):
+            torchfits.read_batch_info(tls)
 
 
 def test_batch_info_counts_the_base_file_not_the_filter(tmp_path, monkeypatch):
