@@ -20,6 +20,7 @@ def _clean_prefetch_state():
     with remote._prefetch_lock:
         remote._prefetch_threads.clear()
         remote._prefetch_errors.clear()
+        getattr(remote, "_prefetch_scopes", {}).clear()
     yield
     with remote._prefetch_lock:
         threads = list(remote._prefetch_threads.values())
@@ -28,6 +29,7 @@ def _clean_prefetch_state():
     with remote._prefetch_lock:
         remote._prefetch_threads.clear()
         remote._prefetch_errors.clear()
+        getattr(remote, "_prefetch_scopes", {}).clear()
 
 
 @pytest.fixture
@@ -108,7 +110,7 @@ def test_resolve_local_path_waits_for_inflight_prefetch(tmp_path, monkeypatch):
     # ordering does not depend on sleep.
     observed_inflight = threading.Event()
 
-    def _slow_download(url, dest):
+    def _slow_download(url, dest, *, scope=None):
         calls.append(url)
         started.set()
         if not release.wait(timeout=2):
@@ -164,7 +166,7 @@ def test_concurrent_resolve_local_path_downloads_once(tmp_path, monkeypatch):
     # still blocked, so release is not a stand-in for scheduler delay.
     second_entered = threading.Event()
 
-    def _slow_download(url, dest):
+    def _slow_download(url, dest, *, scope=None):
         calls.append(url)
         started.set()
         if not release.wait(timeout=2):
@@ -177,13 +179,13 @@ def test_concurrent_resolve_local_path_downloads_once(tmp_path, monkeypatch):
     entrants = 0
     entrants_lock = threading.Lock()
 
-    def _download_once(cache_key, url, dest):
+    def _download_once(cache_key, url, dest, **kwargs):
         nonlocal entrants
         with entrants_lock:
             entrants += 1
             if entrants >= 2:
                 second_entered.set()
-        return real_download_once(cache_key, url, dest)
+        return real_download_once(cache_key, url, dest, **kwargs)
 
     url = "https://example.test/cold-cache.fits"
     outputs: list[str] = []
@@ -462,7 +464,7 @@ class TestStagedCutoutSafety:
 
         calls: list[str] = []
 
-        def _serve(url, dest):
+        def _serve(url, dest, *, scope=None):
             calls.append(url)
             dest.parent.mkdir(parents=True, exist_ok=True)
             tmp = dest.with_suffix(dest.suffix + ".partial")

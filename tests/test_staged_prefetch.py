@@ -26,6 +26,7 @@ def _clean_prefetch_state():
     with remote._prefetch_lock:
         remote._prefetch_threads.clear()
         remote._prefetch_errors.clear()
+        getattr(remote, "_prefetch_scopes", {}).clear()
     yield
     with remote._prefetch_lock:
         threads = list(remote._prefetch_threads.values())
@@ -34,6 +35,7 @@ def _clean_prefetch_state():
     with remote._prefetch_lock:
         remote._prefetch_threads.clear()
         remote._prefetch_errors.clear()
+        getattr(remote, "_prefetch_scopes", {}).clear()
 
 
 @pytest.fixture
@@ -107,7 +109,7 @@ def test_staged_cutout_remote_mock_and_cleanup(tmp_path):
         str(real_mosaic), overwrite=True
     )
 
-    def _mock_download(url, dest):
+    def _mock_download(url, dest, *, scope=None):
         dest.parent.mkdir(parents=True, exist_ok=True)
         import shutil
 
@@ -229,7 +231,7 @@ def test_make_loader_staged_remote_downloads_once(tmp_path, monkeypatch):
 
     calls: list[tuple[str, Path]] = []
 
-    def _mock_download(url, dest):
+    def _mock_download(url, dest, *, scope=None):
         calls.append((url, Path(dest)))
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(dest.suffix + ".partial")
@@ -279,7 +281,7 @@ def test_concurrent_staged_iterators_do_not_yank_each_others_files(
         str(real_mosaic), overwrite=True
     )
 
-    def _mock_download(url, dest):
+    def _mock_download(url, dest, *, scope=None):
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(dest.suffix + ".partial")
         shutil.copy(str(real_mosaic), str(tmp))

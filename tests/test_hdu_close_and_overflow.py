@@ -286,19 +286,32 @@ def test_no_cpp_read_starts_after_mark_closed_returns_mid_read():
     assert closed.is_set()
 
 
-def test_prefetch_error_surfaces_on_resolve(tmp_path, monkeypatch):
+def test_prefetch_error_surfaces_on_resolve(tmp_path):
+    """A failed background prefetch is re-raised by the next resolve.
+
+    The error store is keyed by torchfits internals (since the RC by
+    ``(url, dest)``), so the failure is produced the way a user hits it: a
+    prefetch whose download fails, then a resolve of the same URL. The resolve
+    must raise that stored error, not silently start a second download.
+    """
     url = "https://example.test/missing.fits"
-    key = url
-    dest = tmp_path / "cache.fits"
-    monkeypatch.setattr(remote_mod, "cache_path_for_url", lambda *a, **k: dest)
-    monkeypatch.setattr(remote_mod, "is_remote_url", lambda p: True)
-    monkeypatch.setattr(remote_mod, "is_vos_path", lambda p: False)
+    calls: list[str] = []
 
-    with remote_mod._prefetch_lock:
-        remote_mod._prefetch_errors[key] = RuntimeError("prefetch boom")
+    def _fail(u, dest, *, scope=None):
+        calls.append(u)
+        raise RuntimeError("prefetch boom")
 
-    with pytest.raises(RuntimeError, match="prefetch boom"):
-        remote_mod.resolve_local_path(url, cache_dir=tmp_path)
+    with mock.patch.object(remote_mod, "_download", side_effect=_fail):
+        with pytest.warns(RuntimeWarning, match="prefetch boom"):
+            remote_mod.prefetch_urls([url], cache_dir=tmp_path)
+            with remote_mod._prefetch_lock:
+                threads = list(remote_mod._prefetch_threads.values())
+            for t in threads:
+                t.join(timeout=5)
+        with pytest.raises(RuntimeError, match="prefetch boom"):
+            remote_mod.resolve_local_path(url, cache_dir=tmp_path)
+
+    assert calls == [url], "resolve retried the download instead of surfacing it"
 
 
 def test_mutation_barrier_does_not_clear_global_cache(tmp_path):

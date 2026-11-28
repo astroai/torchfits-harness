@@ -570,7 +570,7 @@ class TestMakeLoader:
         url = "https://archive.example.org/tiles/map-tile.fits"
         calls: list[str] = []
 
-        def _mock_download(u, dest):
+        def _mock_download(u, dest, *, scope=None):
             calls.append(u)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(body)  # real FITS bytes: torchfits refuses others

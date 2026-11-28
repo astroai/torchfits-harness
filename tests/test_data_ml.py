@@ -797,7 +797,7 @@ class TestSpectrumIterableLabelIntegrity:
 
         calls: list[str] = []
 
-        def _serve(url, dest):
+        def _serve(url, dest, *, scope=None):
             calls.append(url)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(fixture, dest)
