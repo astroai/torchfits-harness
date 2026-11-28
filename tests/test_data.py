@@ -778,25 +778,55 @@ class TestMultiWorkerDataLoader:
 
 
 def test_filtered_table_dataset_forwards_mmap_false(tmp_path, monkeypatch):
-    """where= used to call table.read without mmap, so mmap=False still mapped."""
+    """where= used to call table.read without mmap, so mmap=False still mapped.
+
+    The filtered eager read now goes through the native reader directly
+    (``_C.read_fits_table``; ``table.read`` only as the pyarrow fallback), so
+    every table read the dataset issues is spied on: none may map the file,
+    and the predicate must still select the right rows.
+    """
     import torchfits
+    import torchfits._C as cpp
     from astropy.io import fits
 
     path = tmp_path / "cat.fits"
-    col = np.array([1.0, 2.0, 3.0], dtype=np.float32)
+    col = np.array([1.0, -2.0, 3.0], dtype=np.float32)
     fits.BinTableHDU.from_columns(
         [fits.Column(name="V", format="E", array=col)]
     ).writeto(path)
-    seen: dict[str, object] = {}
-    real = torchfits.table.read
+    seen: list[tuple[str, object]] = []
 
-    def spy(*args, **kwargs):
-        seen["mmap"] = kwargs.get("mmap")
-        return real(*args, **kwargs)
+    def spy_native(name, mmap_pos):
+        real = getattr(cpp, name)
 
-    monkeypatch.setattr("torchfits.table.read", spy)
-    FitsTableDataset(str(path), hdu=1, where="V > 0", mmap=False)
-    assert seen["mmap"] is False
+        def spy(*args, **kwargs):
+            seen.append((name, kwargs.get("mmap", args[mmap_pos])))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(cpp, name, spy)
+
+    # (path, hdu, columns, mmap) / (path, hdu, columns, start, n, mmap)
+    spy_native("read_fits_table", 3)
+    spy_native("read_fits_table_rows", 5)
+
+    def no_filtered_scan(*args, **kwargs):  # mmap-only native predicate scan
+        seen.append(("read_fits_table_filtered", True))
+        raise AssertionError("mmap=False reached the mmap predicate scan")
+
+    monkeypatch.setattr(cpp, "read_fits_table_filtered", no_filtered_scan)
+    real_read = torchfits.table.read
+
+    def spy_read(*args, **kwargs):
+        seen.append(("table.read", kwargs.get("mmap")))
+        return real_read(*args, **kwargs)
+
+    monkeypatch.setattr("torchfits.table.read", spy_read)
+    ds = FitsTableDataset(str(path), hdu=1, where="V > 0", mmap=False)
+
+    assert seen, "FitsTableDataset issued no table read"
+    assert all(mmap is False for _name, mmap in seen), seen
+    assert len(ds) == 2
+    assert [float(ds[i][0]["V"]) for i in range(len(ds))] == [1.0, 3.0]
 
 
 def test_table_spectrum_forwards_mmap_false(tmp_path, monkeypatch):

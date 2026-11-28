@@ -9,8 +9,10 @@ deregistration must never clobber a concurrent registration.
 
 from __future__ import annotations
 
+import inspect
 import os
 import threading
+import weakref
 from unittest import mock
 
 import numpy as np
@@ -70,6 +72,19 @@ class _TrackingRegistry(dict):
         return super().__getitem__(key)
 
 
+def _deref(ref):
+    """Registry entries hold weak references (zero-argument callables) since
+    the torchfits RC, so a closed or collected HDUList cannot be pinned by the
+    registry; resolve them (a plain object is returned unchanged)."""
+    if isinstance(ref, weakref.ref) or inspect.isfunction(ref):
+        return ref()
+    return ref
+
+
+def _live_entries(registry, key):
+    return [(_deref(h), _deref(hdul)) for h, hdul in registry.get(key, [])]
+
+
 def _write_mef(path: str) -> None:
     img = fits.ImageHDU(np.zeros((4, 4), dtype=np.float32))
     fits.HDUList([fits.PrimaryHDU(), img]).writeto(path, overwrite=True)
@@ -114,7 +129,8 @@ def test_registry_access_is_serialized_under_cache_lock(monkeypatch, tmp_path):
         f"registry accessed outside cache_lock: {tracking.unlocked[:5]}"
     )
     # End state: every handle is closed, so nothing may remain registered.
-    assert tracking.get(real, []) == []
+    with caches.cache_lock:
+        assert _live_entries(tracking, real) == []
     # The file is still perfectly usable afterwards.
     data = torchfits.read(path, hdu=1)
     assert data.numel() == 16
@@ -136,7 +152,8 @@ def test_close_does_not_lose_concurrent_registration(monkeypatch, tmp_path):
 
     hdul1 = open_hdulist(path)
     hdul2 = open_hdulist(path)
-    entries = tracking[real]
+    with caches.cache_lock:
+        entries = _live_entries(tracking, real)
     handle1 = next(h for h, hdul in entries if hdul is hdul1)
     handle2 = next(h for h, hdul in entries if hdul is hdul2)
 
@@ -161,7 +178,8 @@ def test_close_does_not_lose_concurrent_registration(monkeypatch, tmp_path):
     resume.set()
     closer.join()
 
-    surviving = [h for h, _hdul in tracking.get(real, [])]
+    with caches.cache_lock:
+        surviving = [h for h, _hdul in _live_entries(tracking, real)]
     assert late_handle in surviving, (
         "concurrent registration lost to close()'s stale write-back"
         if got_parked

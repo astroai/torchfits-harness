@@ -11,15 +11,23 @@ import torch
 
 def test_read_cpp_table_chunk_defers_header_when_read_fails():
     """A numeric row-slice read that fails before any header consumer runs must
-    not touch read_header (header is lazy + unsigned dtypes deferred)."""
+    not touch read_header (header is lazy + unsigned dtypes deferred).
+
+    The row-window strategy (and its ``_acquire_cpp_reader``) moved from
+    ``_read_scan`` to ``_read_strategies`` in the torchfits RC; the fault is
+    injected there (mmap=False, so the buffered reader is the only attempt).
+    """
     from torchfits._table import _read_scan as scan_mod
+    from torchfits._table import _read_strategies as strategies_mod
 
     fake_header = mock.Mock(name="read_header")
 
     def boom(*_a, **_k):
         raise RuntimeError("no reader")
 
-    with mock.patch.object(scan_mod, "_acquire_cpp_reader", side_effect=boom):
+    with mock.patch.object(
+        strategies_mod, "_acquire_cpp_reader", side_effect=boom
+    ) as acquire:
         with mock.patch("torchfits.read_header", fake_header, create=True):
             result = scan_mod._read_cpp_table_chunk(
                 "/does/not/exist.fits",
@@ -36,6 +44,7 @@ def test_read_cpp_table_chunk_defers_header_when_read_fails():
                 False,  # apply_fits_nulls
             )
     assert result is None
+    assert acquire.called, "the fault was not injected into the row reader"
     fake_header.assert_not_called()
 
 
@@ -162,11 +171,14 @@ def test_stream_table_scaled_probe_failure_routes_to_buffered(tmp_path, monkeypa
     def bad_schema(*_a, **_k):
         raise ValueError("hostile header")
 
+    # The route probe reads the header through stream_table's own
+    # get_header_func since the torchfits RC (callers may also pass header=);
+    # the failure is injected there and in torchfits.read_header alike.
     with monkeypatch.context() as m:
         m.setattr(torchfits, "read_header", bad_schema)
         chunks = list(
             stream_table(
-                lambda *_: None,
+                bad_schema,
                 path,
                 hdu=1,
                 columns=["PHYS"],
@@ -196,7 +208,8 @@ def test_stream_table_probe_io_error_propagates(tmp_path, monkeypatch):
     def io_bomb(*_a, **_k):
         raise OSError("storage gone")
 
+    # The probe reads through get_header_func (see the scaled-probe test).
     with monkeypatch.context() as m:
         m.setattr(torchfits, "read_header", io_bomb)
         with pytest.raises(OSError, match="storage gone"):
-            list(stream_table(lambda *_: None, path, hdu=1, mmap=True, total_rows=4))
+            list(stream_table(io_bomb, path, hdu=1, mmap=True, total_rows=4))

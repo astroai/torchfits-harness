@@ -82,7 +82,8 @@ def test_fromfile_internal_attribute_error_is_not_silently_rerouted(
 
     1.3.0 reads headers through ``torchfits._core`` (the torch-free core), not
     the old ``_C.open_and_read_headers`` batch helper, so the fault is
-    injected there.
+    injected there: per-HDU ``read_header_string`` (1.3) and the one-handle
+    ``Metadata`` listing that replaced it in the torchfits RC.
     """
     from torchfits import _core
 
@@ -95,6 +96,7 @@ def test_fromfile_internal_attribute_error_is_not_silently_rerouted(
         raise AttributeError("internal binding bug")
 
     monkeypatch.setattr(_core, "read_header_string", boom)
+    monkeypatch.setattr(_core, "Metadata", boom, raising=False)
 
     with pytest.raises(RuntimeError) as exc_info:
         torchfits.HDUList.fromfile(path)
