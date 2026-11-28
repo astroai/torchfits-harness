@@ -10,6 +10,10 @@
       "kind": "property"
     },
     {
+      "path": "torchfits.ColumnExistsError",
+      "kind": "class"
+    },
+    {
       "path": "torchfits.HDUList",
       "kind": "class"
     },
@@ -352,6 +356,10 @@
     {
       "path": "torchfits.TensorHDU.to_tensor",
       "kind": "method"
+    },
+    {
+      "path": "torchfits.UnknownColumnError",
+      "kind": "class"
     },
     {
       "path": "torchfits.cache.clear_all_caches",
@@ -1027,6 +1035,10 @@
     },
     {
       "path": "torchfits.table.write_parquet",
+      "kind": "function"
+    },
+    {
+      "path": "torchfits.table.writer",
       "kind": "function"
     },
     {

@@ -7,7 +7,7 @@ installed wheel or a symbol appears in no test.
 
 | Namespace | Exercised | Total |
 |---|---:|---:|
-| `torchfits` | 39 | 39 |
+| `torchfits` | 41 | 41 |
 | `torchfits.Card` | 1 | 1 |
 | `torchfits.HDUList` | 6 | 6 |
 | `torchfits.HDUNotFoundError` | 1 | 1 |
@@ -18,8 +18,8 @@ installed wheel or a symbol appears in no test.
 | `torchfits.cache` | 3 | 3 |
 | `torchfits.data` | 21 | 21 |
 | `torchfits.hdu` | 89 | 89 |
-| `torchfits.table` | 32 | 32 |
+| `torchfits.table` | 33 | 33 |
 | `torchfits.transforms` | 100 | 100 |
 | `torchfits.where` | 6 | 6 |
 
-**Total: 371 symbols, 0 unexercised.**
+**Total: 374 symbols, 0 unexercised.**
