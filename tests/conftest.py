@@ -195,3 +195,30 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             "(`pixi run corpus-fetch` for the CI tier, "
             "`pixi run corpus-fetch-full` for everything)"
         )
+
+
+# -- An in-process HTTP server for remote-read tests (tests/fits_http.py) -----
+
+
+@pytest.fixture
+def fits_http(monkeypatch, tmp_path):
+    """Start ``FitsHTTPServer``s for one test, through public API only.
+
+    ``fits_http({"/a.fits": body}, **options)`` returns a started server. The
+    SSRF guard accepts loopback and every torchfits disk cache lives under
+    ``tmp_path`` for the test; the servers stop at teardown.
+    """
+    from fits_http import FitsHTTPServer, allow_loopback, isolate_caches
+
+    allow_loopback(monkeypatch)
+    isolate_caches(monkeypatch, tmp_path)
+    servers = []
+
+    def start(files=None, **options):
+        server = FitsHTTPServer(files, **options).start()
+        servers.append(server)
+        return server
+
+    yield start
+    for server in servers:
+        server.stop()
