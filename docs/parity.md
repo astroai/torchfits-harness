@@ -109,6 +109,43 @@ smokes and behaviour replays referenced by this matrix are inventoried in
 
 ---
 
+## 7. Bit-exact read parity on the corpus (plan §H4)
+
+`pixi run corpus-fetch` fetches the CI tier of real archive files and
+generates the synthetic stand-ins; `pixi run corpus-test` then runs
+`tests/test_corpus_bitexact.py`, which requires every image and every
+binary-table column torchfits reads to be bit-identical to CFITSIO direct
+(`ffgpv`/`ffgsv`, `ffgcv` in the TSCAL/TZERO-equivalent type), to fitsio, and
+to astropy (exact for unscaled data and TZERO-offset integers; for a
+`BSCALE`/`BZERO` image the oracle is astropy's raw integers scaled in double,
+which is what CFITSIO does). Integer `TNULL` cells must be torchfits nulls
+exactly where the raw value is the sentinel; variable-length cells are
+compared row by row; fpack-compressed tables are compared with their
+`funpack` output, since astropy and fitsio read the compressed bintable as is.
+
+| Layout | Real file (archive) | Synthetic stand-in |
+|---|---|---|
+| HST imsets (SCI/ERR/DQ) | NICMOS mosaic, WFPC2, FOS (NASA FITS samples) | ACS/WFC `_flt` with two imsets |
+| JWST level-2 `_cal` | — (MAST products are 100 MB+) | SCI/ERR/DQ (uint32)/AREA/VAR_* + ASDF table |
+| SDSS spectra and catalogs | `spec-0266-51630-0001`, `plates-dr18`; MaNGA cubes, `specObj` (full) | `spec-` layout (COADD/SPALL/SPZLINE) |
+| Gaia catalog | — (Gaia bulk files are CSV) | 50k-row `gaia_source` (int64 ids, NaN nulls, TNULL, L) |
+| X-ray event lists | Chandra HRC `evt2` (312 MB, full tier); Chandra type II PHA (CI) | Chandra ACIS `evt2` (32X status, TLMIN/TLMAX), XMM EPIC-pn (unsigned via TZERO) |
+| Fermi | GBM daily CTIME and position history (full tier) | LAT FT1 photons (3I vector, 32X bit fields) |
+| Radio UVFITS (random groups) | — | random groups + AIPS AN/FQ tables |
+| OGIP response matrix (VLA) | — | `PI()`/`PE()` variable-length columns |
+| fpack-compressed tables | — | `fpack -table` of a catalog and an event list |
+| fpack MEF | CFHT MegaCam `.fits.fz` (local, full tier) | 4 RICE uint16 CCDs |
+| Mixed MEF | EUVE NGC 4151; IUE spectrum (vector cells) | — |
+
+Synthetic entries are marked `"synthetic": true` with `layout_of` in
+`benchmarks/corpus/manifest.json`; they follow the product's HDU structure,
+column formats and keywords with random values, so they widen format
+coverage but are not archive data. IRAF `.imh` is not FITS and DES, Euclid and
+Rubin previews need archive accounts or multi-GB downloads; they are listed
+as gaps, not covered.
+
+---
+
 ## Scope & Design Philosophy
 
 `torchfits` is designed specifically for high-throughput, low-latency FITS tensor and table I/O.

@@ -58,6 +58,13 @@ def test_manifest_ids_are_unique_and_complete() -> None:
                 assert (ROOT / source["path"]).is_file(), source["path"]
         elif source["kind"] == "astropy":
             assert source["glob"]
+        elif source["kind"] == "synthetic":
+            from benchmarks.corpus.synthetic import GENERATORS
+
+            assert source["synthetic"] is True
+            assert source["generator"] in GENERATORS, source["generator"]
+            assert source["filename"] and source["layout_of"]
+            assert source["sha256"] is None  # bytes depend on astropy's version
         else:  # pragma: no cover - guards typos in the data file
             raise AssertionError(f"unknown kind {source['kind']!r}")
 
@@ -86,6 +93,19 @@ def test_ci_tier_stays_small_and_offline_friendly() -> None:
     )
     assert remote_bytes <= 50 * 1024**2, remote_bytes
     assert any(source["kind"] == "astropy" for source in ci)
+
+
+def test_mission_layouts_are_covered_real_or_synthetic() -> None:
+    """Plan §H4: each mission layout has a real file or a marked stand-in."""
+    covered = " ".join(
+        f"{s['id']} {s.get('layout_of', '')} {s['archive']}" for s in SOURCES
+    ).lower()
+    for needle in ("hst", "jwst", "sdss", "gaia", "chandra", "xmm", "fermi", "uvfits", "fpack"):
+        assert needle in covered, needle
+    families = {f for s in SOURCES for f in corpus.families(s)}
+    assert {"events", "random_groups", "compressed_table"} <= families
+    real_https = [s for s in SOURCES if s["kind"] == "https"]
+    assert all(s.get("sha256") or s["tier"] == "full" for s in real_https)
 
 
 def test_declared_hashes_are_well_formed_when_present() -> None:

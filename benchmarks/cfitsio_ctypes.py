@@ -70,6 +70,22 @@ TFORM_TYPES: dict[str, tuple[str, int]] = {
     "D": (">f8", TDOUBLE),
 }
 
+#: ``ffeqtyll`` equivalent column type -> (CFITSIO read datatype, numpy dtype).
+COLUMN_TYPES: dict[int, tuple[int, str]] = {
+    TBYTE: (TBYTE, "u1"),
+    TSBYTE: (TSBYTE, "i1"),
+    TUSHORT: (TUSHORT, "u2"),
+    TSHORT: (TSHORT, "i2"),
+    40: (TUINT, "u4"),  # TULONG: 32-bit unsigned (J with TZERO=2**31)
+    TLONG: (TINT, "i4"),  # TINT32BIT: a J column
+    TFLOAT: (TFLOAT, "f4"),
+    TULONGLONG: (TULONGLONG, "u8"),
+    TLONGLONG: (TLONGLONG, "i8"),
+    TDOUBLE: (TDOUBLE, "f8"),
+    83: (83, "c8"),  # TCOMPLEX
+    163: (163, "c16"),  # TDBLCOMPLEX
+}
+
 CODECS = {"RICE_1": 11, "GZIP_1": 21, "GZIP_2": 22, "PLIO_1": 31, "HCOMPRESS_1": 41}
 
 
@@ -156,6 +172,7 @@ def _declare(lib: ctypes.CDLL) -> None:
         "ffgkyj": [_P, ctypes.c_char_p, _LP, ctypes.c_char_p, _IP],
         "ffgkys": [_P, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, _IP],
         "ffgcno": [_P, _I, ctypes.c_char_p, _IP, _IP],
+        "ffeqtyll": [_P, _I, _IP, ctypes.POINTER(_LL), ctypes.POINTER(_LL), _IP],
         "ffgtbb": [_P, _LL, _LL, _LL, _P, _IP],
         "ffgcv": [_P, _I, _I, _LL, _LL, _LL, _P, _P, _IP, _IP],
         "fffrow": [_P, ctypes.c_char_p, ctypes.c_long, ctypes.c_long, _LP, _P, _IP],
@@ -368,6 +385,46 @@ class File:
             ctypes.byref(st),
         )
         _check(st, f"read column {name}")
+        return out
+
+    def read_column_scaled(
+        self, name: str, first: int = 1, count: int | None = None
+    ) -> np.ndarray | None:
+        """A fixed-width numeric column (scalar or vector) in the type CFITSIO
+        reports after TSCAL/TZERO (``ffeqtyll``), read with ``ffgcv``; ``None``
+        for strings, logicals, bits and variable-length columns."""
+        num = self.column_number(name)
+        st, code, repeat, width = _I(0), _I(0), _LL(0), _LL(0)
+        self.lib.ffeqtyll(
+            self.ptr,
+            num,
+            ctypes.byref(code),
+            ctypes.byref(repeat),
+            ctypes.byref(width),
+            ctypes.byref(st),
+        )
+        _check(st, f"column type {name}")
+        if code.value not in COLUMN_TYPES:  # negative (VLA), TSTRING, TLOGICAL, TBIT
+            return None
+        read_code, dt = COLUMN_TYPES[code.value]
+        n = (self.nrows() - first + 1) if count is None else count
+        rep = int(repeat.value)
+        out = np.empty((n, rep) if rep != 1 else n, dtype=dt)
+        if out.size:
+            anynul = _I(0)
+            self.lib.ffgcv(
+                self.ptr,
+                read_code,
+                num,
+                first,
+                1,
+                out.size,
+                None,
+                out.ctypes.data,
+                ctypes.byref(anynul),
+                ctypes.byref(st),
+            )
+            _check(st, f"read column {name}")
         return out
 
     def find_rows(self, expr: str) -> np.ndarray:

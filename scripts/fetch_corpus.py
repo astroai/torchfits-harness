@@ -13,8 +13,10 @@ Files land in ``benchmarks_data/corpus/<source-id>/`` (gitignored). Downloads
 resume from a ``.part`` file, so a dropped connection never restarts 6 GB.
 
 ``kind: local`` sources (the CFHT frames that ship outside git) are checked in
-place; ``kind: astropy`` is the corpus installed with astropy. Neither touches
-the network.
+place; ``kind: astropy`` is the corpus installed with astropy; ``kind:
+synthetic`` files are generated offline from a fixed seed by
+``benchmarks/corpus/synthetic.py`` (mission layouts the CI tier has no real
+file for; marked ``"synthetic": true``). None of them touches the network.
 """
 
 from __future__ import annotations
@@ -149,6 +151,16 @@ def _fetch(source: dict[str, Any], *, verify_only: bool) -> tuple[bool, str]:
         return (problem is None, problem or f"present ({_human(path.stat().st_size)})")
 
     dest = source_files(source)[0]
+    if kind == "synthetic":
+        # Generated offline from a fixed seed (benchmarks/corpus/synthetic.py).
+        if dest.is_file():
+            return True, f"present, synthetic ({_human(dest.stat().st_size)})"
+        if verify_only:
+            return False, "not generated"
+        from benchmarks.corpus.synthetic import generate
+
+        generate(source["generator"], dest)
+        return True, f"generated, synthetic ({_human(dest.stat().st_size)})"
     expected = source.get("bytes")
     if verify_only:
         if not dest.is_file():
@@ -173,8 +185,8 @@ def _update_manifest(chosen: list[dict[str, Any]], failed: set[str]) -> None:
     by_id = {entry["id"]: entry for entry in manifest["sources"]}
     updated = 0
     for source in chosen:
-        if source["id"] in failed:
-            continue
+        if source["id"] in failed or source["kind"] == "synthetic":
+            continue  # synthetic bytes depend on the astropy version
         files = source_files(source)
         if not files or not all(path.is_file() for path in files):
             continue
@@ -229,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.force:
         for source in chosen:
-            if source["kind"] != "https":
+            if source["kind"] not in ("https", "synthetic"):
                 continue
             for path in source_files(source):
                 if path.is_file():

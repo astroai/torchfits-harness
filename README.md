@@ -15,8 +15,8 @@ pixi install
 pixi run subject /path/to/torchfits-*.whl   # or a pip spec: torchfits, torchfits==1.3.1
 pixi run test          # fitsio and astropy upstream smokes
 pixi run bench-cpp     # bounded C++ backend comparison
-pixi run corpus-fetch  # real archive files, gitignored (~8 MB for the CI tier)
-pixi run corpus-test   # value parity against astropy/fitsio and pure CFITSIO
+pixi run corpus-fetch  # CI tier: real archive files + synthetic layouts, gitignored
+pixi run corpus-test   # bit-exact parity against CFITSIO direct, fitsio, astropy
 pixi run bench-gate --candidate dist/torchfits-*.whl  # PR gate vs the latest release
 pixi run bench-remote  # remote lane: local HTTP + MinIO servers, cold/warm caches
 ```

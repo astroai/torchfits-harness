@@ -328,6 +328,395 @@
       "notes": "Real 435-megapixel MegaPipe mosaic: the large-image case for cutouts and region reads."
     },
     {
+      "id": "hst_nicmos_mos_n4hk12010",
+      "family": "mef",
+      "families": [
+        "mef",
+        "image"
+      ],
+      "archive": "NASA FITS samples (HST)",
+      "tier": "ci",
+      "kind": "https",
+      "url": "https://fits.gsfc.nasa.gov/samples/NICMOSn4hk12010_mos.fits",
+      "filename": "NICMOSn4hk12010_mos.fits",
+      "bytes": 1198080,
+      "sha256": "c1c1652945cc2bff4a912d7393e15d9afc0cd3ff1de097591405ad7c9e7895d2",
+      "hdus": "PRIMARY + SCI, ERR, DQ, SAMP, TIME image extensions",
+      "license": "NASA public data (fits.gsfc.nasa.gov sample files)",
+      "notes": "HST NICMOS mosaic: the classic STScI SCI/ERR/DQ imset layout (float32 SCI/ERR, int16 DQ)."
+    },
+    {
+      "id": "hst_wfpc2_u5780205r",
+      "family": "image",
+      "families": [
+        "image",
+        "table"
+      ],
+      "archive": "NASA FITS samples (HST)",
+      "tier": "ci",
+      "kind": "https",
+      "url": "https://fits.gsfc.nasa.gov/samples/WFPC2u5780205r_c0fx.fits",
+      "filename": "WFPC2u5780205r_c0fx.fits",
+      "bytes": 699840,
+      "sha256": "da7c0f1b6643850856cba100e9b3e8db76b80e91583eb088635c416a2b4161b3",
+      "hdus": "4-chip float32 cube + ASCII group-parameter table",
+      "license": "NASA public data (fits.gsfc.nasa.gov sample files)",
+      "notes": "HST WFPC2 calibrated image converted from GEIS: a 3-D cube with the group parameters in an ASCII table extension."
+    },
+    {
+      "id": "hst_fos_y19g0309t",
+      "family": "spectrum",
+      "families": [
+        "spectrum",
+        "image"
+      ],
+      "archive": "NASA FITS samples (HST)",
+      "tier": "ci",
+      "kind": "https",
+      "url": "https://fits.gsfc.nasa.gov/samples/FOSy19g0309t_c2f.fits",
+      "filename": "FOSy19g0309t_c2f.fits",
+      "bytes": 43200,
+      "sha256": "059710c4f988f6319e0146f932a68a0ec6ba09d82293b978a294da0c58281086",
+      "hdus": "group-format spectra",
+      "license": "NASA public data (fits.gsfc.nasa.gov sample files)",
+      "notes": "HST FOS spectrum (calibrated, c2f): small 1-D spectral arrays with many instrument keywords."
+    },
+    {
+      "id": "iue_lwp25637_mxlo",
+      "family": "spectrum",
+      "families": [
+        "spectrum",
+        "table"
+      ],
+      "archive": "NASA FITS samples (IUE)",
+      "tier": "ci",
+      "kind": "https",
+      "url": "https://fits.gsfc.nasa.gov/samples/IUElwp25637mxlo.fits",
+      "filename": "IUElwp25637mxlo.fits",
+      "bytes": 48960,
+      "sha256": "a1b604f9055035d46c5b95ca8ce0dd45b733b22bd3d772242a1aabf1b8f6517c",
+      "hdus": "binary table with vector columns (one row)",
+      "license": "NASA public data (fits.gsfc.nasa.gov sample files)",
+      "notes": "IUE low-dispersion spectrum: a one-row binary table whose cells are 640-element vectors (wavelength, flux, sigma, quality)."
+    },
+    {
+      "id": "euve_ngc4151_imgx",
+      "family": "mef",
+      "families": [
+        "mef",
+        "image",
+        "table"
+      ],
+      "archive": "NASA FITS samples (EUVE)",
+      "tier": "ci",
+      "kind": "https",
+      "url": "https://fits.gsfc.nasa.gov/samples/EUVEngc4151imgx.fits",
+      "filename": "EUVEngc4151imgx.fits",
+      "bytes": 4291200,
+      "sha256": "fcabcbec0529b51f69332076e742f5762d12905eb3b4d07fb057dbd3f277a266",
+      "hdus": "several images and binary tables",
+      "license": "NASA public data (fits.gsfc.nasa.gov sample files)",
+      "notes": "EUVE NGC 4151 observation: mixed image and table extensions in one file."
+    },
+    {
+      "id": "chandra_hrc_00002_pha2",
+      "family": "spectrum",
+      "families": [
+        "spectrum",
+        "table"
+      ],
+      "archive": "Chandra via HEASARC",
+      "tier": "ci",
+      "kind": "https",
+      "url": "https://heasarc.gsfc.nasa.gov/FTP/chandra/data/byobsid/2/2/primary/hrcf00002N006_pha2.fits.gz",
+      "filename": "hrcf00002N006_pha2.fits.gz",
+      "bytes": 438193,
+      "sha256": "c23788a5e498ced17a57dd754b4f734f3cf561762eaeae05e39105a70c8caf29",
+      "hdus": "SPECTRUM (type II PHA, vector columns)",
+      "license": "Chandra public archive",
+      "notes": "Chandra HRC-S/LETG type II PHA file, gzipped: grating spectra as vector columns with TLMIN/TLMAX."
+    },
+    {
+      "id": "fermi_gbm_ctime_n0_240101",
+      "family": "table",
+      "families": [
+        "table",
+        "spectrum",
+        "mef"
+      ],
+      "archive": "Fermi GBM via HEASARC",
+      "tier": "full",
+      "kind": "https",
+      "url": "https://heasarc.gsfc.nasa.gov/FTP/fermi/data/gbm/daily/2024/01/01/current/glg_ctime_n0_240101_v00.pha",
+      "filename": "glg_ctime_n0_240101_v00.pha",
+      "bytes": 12121920,
+      "sha256": "0e50de47157733945d215e8f323db9610598e46ca7d3b6f7bc874b168674b14d",
+      "hdus": "EBOUNDS, SPECTRUM (8-channel counts per 0.256 s), GTI",
+      "license": "Fermi public data",
+      "notes": "Fermi GBM daily CTIME file: a long binary table of vector COUNTS cells plus EBOUNDS and GTI tables."
+    },
+    {
+      "id": "fermi_gbm_poshist_240101",
+      "family": "table",
+      "families": [
+        "table"
+      ],
+      "archive": "Fermi GBM via HEASARC",
+      "tier": "full",
+      "kind": "https",
+      "url": "https://heasarc.gsfc.nasa.gov/FTP/fermi/data/gbm/daily/2024/01/01/current/glg_poshist_all_240101_v00.fit",
+      "filename": "glg_poshist_all_240101_v00.fit",
+      "bytes": 9187200,
+      "sha256": "afdf2a16cc4bf6071fdfdf09f902e103925f0da1998f168bd8a65308db49575a",
+      "hdus": "GLAST POS HIST (spacecraft attitude and position, 1 s cadence)",
+      "license": "Fermi public data",
+      "notes": "Fermi spacecraft position history: a narrow, long double-precision table (a day at 1 s cadence)."
+    },
+    {
+      "id": "chandra_hrc_00002_evt2",
+      "family": "events",
+      "families": [
+        "events",
+        "table",
+        "mef"
+      ],
+      "archive": "Chandra via HEASARC",
+      "tier": "full",
+      "kind": "https",
+      "url": "https://heasarc.gsfc.nasa.gov/FTP/chandra/data/byobsid/2/2/primary/hrcf00002N006_evt2.fits.gz",
+      "filename": "hrcf00002N006_evt2.fits.gz",
+      "bytes": 312018988,
+      "sha256": null,
+      "hdus": "EVENTS (time, chip/det/sky coordinates, PHA, status bits), GTI",
+      "license": "Chandra public archive",
+      "notes": "Chandra HRC level-2 event list (312 MB gzipped): the real event-list case; hash recorded by the first --update-manifest run."
+    },
+    {
+      "id": "synth_jwst_nircam_cal",
+      "family": "mef",
+      "families": [
+        "mef",
+        "image",
+        "table"
+      ],
+      "archive": "synthetic",
+      "tier": "ci",
+      "kind": "synthetic",
+      "synthetic": true,
+      "generator": "jwst_cal",
+      "filename": "jw_synth_nrca1_cal.fits",
+      "layout_of": "JWST level-2 NIRCam _cal.fits",
+      "bytes": null,
+      "sha256": null,
+      "hdus": "SCI/ERR float32, DQ uint32 (BZERO 2**31), AREA, VAR_POISSON/RNOISE/FLAT, ASDF byte-vector table",
+      "license": "generated (benchmarks/corpus/synthetic.py)",
+      "notes": "Synthetic stand-in with the layout of a JWST level-2 NIRCam _cal.fits; random values, not archive data."
+    },
+    {
+      "id": "synth_hst_acs_flt",
+      "family": "mef",
+      "families": [
+        "mef",
+        "image"
+      ],
+      "archive": "synthetic",
+      "tier": "ci",
+      "kind": "synthetic",
+      "synthetic": true,
+      "generator": "hst_flt",
+      "filename": "synth_acs_flt.fits",
+      "layout_of": "HST ACS/WFC _flt.fits",
+      "bytes": null,
+      "sha256": null,
+      "hdus": "two imsets SCI/ERR/DQ with EXTVER 1 and 2 (int16 DQ)",
+      "license": "generated (benchmarks/corpus/synthetic.py)",
+      "notes": "Synthetic stand-in with the layout of a HST ACS/WFC _flt.fits; random values, not archive data."
+    },
+    {
+      "id": "synth_sdss_spec",
+      "family": "spectrum",
+      "families": [
+        "spectrum",
+        "table",
+        "mef"
+      ],
+      "archive": "synthetic",
+      "tier": "ci",
+      "kind": "synthetic",
+      "synthetic": true,
+      "generator": "sdss_spec",
+      "filename": "synth-spec-0266-51630-0001.fits",
+      "layout_of": "SDSS spec-PLATE-MJD-FIBER.fits",
+      "bytes": null,
+      "sha256": null,
+      "hdus": "COADD (flux, loglam, ivar, masks), SPALL one-row table with a 5E vector, SPZLINE",
+      "license": "generated (benchmarks/corpus/synthetic.py)",
+      "notes": "Synthetic stand-in with the layout of a SDSS spec-PLATE-MJD-FIBER.fits; random values, not archive data."
+    },
+    {
+      "id": "synth_gaia_dr3_source",
+      "family": "table",
+      "families": [
+        "table"
+      ],
+      "archive": "synthetic",
+      "tier": "ci",
+      "kind": "synthetic",
+      "synthetic": true,
+      "generator": "gaia_catalog",
+      "filename": "synth_gaia_source.fits",
+      "layout_of": "Gaia DR3 gaia_source",
+      "bytes": null,
+      "sha256": null,
+      "hdus": "50k rows: int64 ids, 28A designation, NaN nulls, J column with TNULL, L flags",
+      "license": "generated (benchmarks/corpus/synthetic.py)",
+      "notes": "Synthetic stand-in with the layout of a Gaia DR3 gaia_source; random values, not archive data."
+    },
+    {
+      "id": "synth_chandra_acis_evt2",
+      "family": "events",
+      "families": [
+        "events",
+        "table",
+        "mef"
+      ],
+      "archive": "synthetic",
+      "tier": "ci",
+      "kind": "synthetic",
+      "synthetic": true,
+      "generator": "chandra_evt2",
+      "filename": "synth_acisf_evt2.fits",
+      "layout_of": "Chandra ACIS evt2",
+      "bytes": null,
+      "sha256": null,
+      "hdus": "EVENTS (100k rows, I/J/E/D coords, 32X status, TLMIN/TLMAX, TCTYP WCS) + 4 GTI tables",
+      "license": "generated (benchmarks/corpus/synthetic.py)",
+      "notes": "Synthetic stand-in with the layout of a Chandra ACIS evt2; random values, not archive data."
+    },
+    {
+      "id": "synth_xmm_pn_evt",
+      "family": "events",
+      "families": [
+        "events",
+        "table",
+        "mef"
+      ],
+      "archive": "synthetic",
+      "tier": "ci",
+      "kind": "synthetic",
+      "synthetic": true,
+      "generator": "xmm_evt",
+      "filename": "synth_PN_evt.fits",
+      "layout_of": "XMM-Newton EPIC-pn event list",
+      "bytes": null,
+      "sha256": null,
+      "hdus": "EVENTS (80k rows, B/I/J, uint32 FLAG and uint16 via TZERO) + 12 STDGTI tables",
+      "license": "generated (benchmarks/corpus/synthetic.py)",
+      "notes": "Synthetic stand-in with the layout of a XMM-Newton EPIC-pn event list; random values, not archive data."
+    },
+    {
+      "id": "synth_fermi_lat_ft1",
+      "family": "events",
+      "families": [
+        "events",
+        "table"
+      ],
+      "archive": "synthetic",
+      "tier": "ci",
+      "kind": "synthetic",
+      "synthetic": true,
+      "generator": "fermi_ft1",
+      "filename": "synth_lat_ft1.fits",
+      "layout_of": "Fermi-LAT FT1 photon file",
+      "bytes": null,
+      "sha256": null,
+      "hdus": "EVENTS (50k rows, 3I vector, 32X EVENT_CLASS/TYPE) + GTI",
+      "license": "generated (benchmarks/corpus/synthetic.py)",
+      "notes": "Synthetic stand-in with the layout of a Fermi-LAT FT1 photon file; random values, not archive data."
+    },
+    {
+      "id": "synth_uvfits_random_groups",
+      "family": "random_groups",
+      "families": [
+        "random_groups",
+        "table",
+        "mef"
+      ],
+      "archive": "synthetic",
+      "tier": "ci",
+      "kind": "synthetic",
+      "synthetic": true,
+      "generator": "uvfits",
+      "filename": "synth_vis.uvfits",
+      "layout_of": "radio UVFITS (AIPS)",
+      "bytes": null,
+      "sha256": null,
+      "hdus": "random-groups primary (UU/VV/WW/BASELINE/DATE x2) + AIPS AN, AIPS FQ tables",
+      "license": "generated (benchmarks/corpus/synthetic.py)",
+      "notes": "Synthetic stand-in with the layout of a radio UVFITS (AIPS); random values, not archive data."
+    },
+    {
+      "id": "synth_fpack_tables",
+      "family": "compressed_table",
+      "families": [
+        "compressed_table",
+        "table"
+      ],
+      "archive": "synthetic",
+      "tier": "ci",
+      "kind": "synthetic",
+      "synthetic": true,
+      "generator": "fpack_table",
+      "filename": "synth_tables.fits.fz",
+      "layout_of": "fpack -table output",
+      "bytes": null,
+      "sha256": null,
+      "hdus": "Gaia-like catalog and Fermi-like event list as tile-compressed tables (ZTABLE)",
+      "license": "generated (benchmarks/corpus/synthetic.py)",
+      "notes": "Synthetic stand-in with the layout of a fpack -table output; random values, not archive data."
+    },
+    {
+      "id": "synth_fpack_mef",
+      "family": "mef",
+      "families": [
+        "mef",
+        "image",
+        "compressed"
+      ],
+      "archive": "synthetic",
+      "tier": "ci",
+      "kind": "synthetic",
+      "synthetic": true,
+      "generator": "fpack_mef",
+      "filename": "synth_megacam_like.fits.fz",
+      "layout_of": "CFHT MegaCam .fits.fz",
+      "bytes": null,
+      "sha256": null,
+      "hdus": "4 RICE-compressed uint16 CCD extensions (fpack -r)",
+      "license": "generated (benchmarks/corpus/synthetic.py)",
+      "notes": "Synthetic stand-in with the layout of a CFHT MegaCam .fits.fz; random values, not archive data."
+    },
+    {
+      "id": "synth_ogip_rmf",
+      "family": "table",
+      "families": [
+        "table",
+        "vla"
+      ],
+      "archive": "synthetic",
+      "tier": "ci",
+      "kind": "synthetic",
+      "synthetic": true,
+      "generator": "ogip_rmf",
+      "filename": "synth_acis.rmf",
+      "layout_of": "OGIP response matrix (Chandra/XMM/Swift .rmf)",
+      "bytes": null,
+      "sha256": null,
+      "hdus": "MATRIX (F_CHAN/N_CHAN PI(), MATRIX PE() variable-length columns), EBOUNDS",
+      "license": "generated (benchmarks/corpus/synthetic.py)",
+      "notes": "Synthetic stand-in with the layout of an OGIP response matrix; random values, not archive data."
+    },
+    {
       "id": "astropy_fits_corpus",
       "family": "mixed",
       "families": [

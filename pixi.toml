@@ -32,12 +32,13 @@ subject = "pip install --no-deps --force-reinstall"
 subject-local = "bash scripts/subject_local.sh"
 test ="pytest tests/test_fitsio_upstream_smoke.py tests/test_astropy_upstream_smoke.py tests/test_layout.py tests/test_verify_vs_fitsverify.py tests/test_bench_methodology.py tests/test_remote_servers.py tests/test_comparators.py -q"
 bench-cpp = "python benchmarks/bench_cpp_backend.py"
-# Real-archive corpus: the CI tier is ~8 MB, the full tier ~16 GB.
+# Corpus: the CI tier is ~15 MB of real archive files plus generated
+# synthetic mission layouts (~40 MB, offline); the full tier ~16 GB.
 corpus-fetch = "python scripts/fetch_corpus.py --tier ci"
 corpus-fetch-full = "python scripts/fetch_corpus.py --tier full"
 corpus-list = "python scripts/fetch_corpus.py --tier full --list"
 corpus-verify = "python scripts/fetch_corpus.py --tier ci --verify"
-corpus-test = "pytest tests/test_corpus_manifest.py tests/test_corpus_parity.py tests/test_operation_matrix.py tests/test_write_parity.py -q"
+corpus-test = "pytest tests/test_corpus_manifest.py tests/test_corpus_parity.py tests/test_corpus_bitexact.py tests/test_operation_matrix.py tests/test_write_parity.py -q"
 oracle-test = "pytest tests/test_cfitsio_oracle.py -q"
 # Upstream behaviour replays: fitsio, astropy, CFITSIO, CCfits, EleFits, qfits, sfitsio.
 replay-test = "pytest tests/test_replay_*.py tests/test_upstream_parity_inventory.py -q"
