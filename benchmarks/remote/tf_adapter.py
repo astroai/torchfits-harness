@@ -268,4 +268,9 @@ def image_dataset(urls: Sequence[str], cache: Path) -> Any:
     tf()
     from torchfits.data import FitsImageDataset
 
-    return FitsImageDataset(list(urls), hdu=0, cache_dir=cache)
+    kw: dict[str, Any] = {}
+    if "return_label" in inspect.signature(FitsImageDataset).parameters:
+        # Items are the image alone, like every comparator arm's dataset;
+        # torchfits' historical default pairs each with a label 0 tensor.
+        kw["return_label"] = False
+    return FitsImageDataset(list(urls), hdu=0, cache_dir=cache, **kw)
