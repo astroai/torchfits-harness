@@ -150,27 +150,23 @@ def test_scorecard_counts_table_within_floor() -> None:
 def test_bench_all_exits_nonzero_on_domain_failure(monkeypatch) -> None:
     import benchmarks.bench_all as bench_all
 
+    # Through the real parser, so an option added to bench_all (--ci-target
+    # was) cannot leave this test's hand-built Namespace behind.
     monkeypatch.setattr(
-        bench_all,
-        "_parse_args",
-        lambda: __import__("argparse").Namespace(
-            scope="fits",
-            fits_only=False,
-            fitstable_only=False,
-            suite="",
-            output_dir=Path(tempfile.mkdtemp()),
-            run_id="fail_test",
-            profile="user",
-            mmap=False,
-            no_mmap=True,
-            mmap_matrix=False,
-            filter="",
-            operation="",
-            quick=True,
-            keep_temp=False,
-            no_gpu=True,
-            gpu_only=False,
-        ),
+        sys,
+        "argv",
+        [
+            "bench_all.py",
+            "--scope",
+            "fits",
+            "--output-dir",
+            tempfile.mkdtemp(),
+            "--run-id",
+            "fail_test",
+            "--no-mmap",
+            "--quick",
+            "--no-gpu",
+        ],
     )
 
     def _boom(**kwargs):
