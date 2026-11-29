@@ -30,7 +30,16 @@ dev = "pip install -e . --no-deps"
 # `pixi run subject <wheel-or-spec>`, or build ../torchfits with subject-local.
 subject = "pip install --no-deps --force-reinstall"
 subject-local = "bash scripts/subject_local.sh"
-test ="pytest tests/test_fitsio_upstream_smoke.py tests/test_astropy_upstream_smoke.py tests/test_layout.py tests/test_verify_vs_fitsverify.py tests/test_bench_methodology.py tests/test_remote_servers.py tests/test_comparators.py tests/test_written_files_pass_fitsverify.py tests/test_cookbook.py -q"
+# The edit loop (~30 s): a fast subset, after every module under tests/ has
+# collected against the installed subject (`test-collect`, ~3 s) and with the
+# public-surface registry checked against it, so a removed torchfits name or
+# a surface change fails here instead of only in a whole-directory run.
+test-collect = "python scripts/collect_tests.py"
+test = { cmd = "pytest tests/test_fitsio_upstream_smoke.py tests/test_astropy_upstream_smoke.py tests/test_layout.py tests/test_verify_vs_fitsverify.py tests/test_bench_methodology.py tests/test_remote_servers.py tests/test_comparators.py tests/test_written_files_pass_fitsverify.py tests/test_cookbook.py tests/test_public_surface.py::test_registry_matches_installed_torchfits -q", depends-on = ["test-collect"] }
+# Every test under tests/ (~4 min on a shared 4-core host): before a commit
+# that touches tests/, and after installing a new subject. Corpus-dependent
+# cases skip until `pixi run corpus-fetch`.
+test-all = "pytest tests -q"
 bench-cpp = "python benchmarks/bench_cpp_backend.py"
 # Corpus: the CI tier is ~15 MB of real archive files plus generated
 # synthetic mission layouts (~40 MB, offline); the full tier ~16 GB.

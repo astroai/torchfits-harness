@@ -13,7 +13,8 @@ point it at — it does not compile torchfits or vendor CFITSIO.
 ```bash
 pixi install
 pixi run subject /path/to/torchfits-*.whl   # or a pip spec: torchfits, torchfits==1.3.1
-pixi run test          # fitsio and astropy upstream smokes
+pixi run test          # collect all of tests/, then a ~30 s subset
+pixi run test-all      # every test under tests/ (~4 min)
 pixi run bench-cpp     # bounded C++ backend comparison
 pixi run corpus-fetch  # CI tier: real archive files + synthetic layouts, gitignored
 pixi run corpus-test   # bit-exact parity against CFITSIO direct, fitsio, astropy
