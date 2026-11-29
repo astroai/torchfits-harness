@@ -78,6 +78,88 @@ Fairness controls:
   `scripts/render_bench_iopath_table.py`).
 - Warm-cache and cold-cache profiles are kept separate.
 
+### Noise, confidence intervals and verdicts
+
+A single run with a few repeats is not evidence on a shared machine: during
+the 1.4 RC evaluation two `bench-all` runs of the same build differed by
+geomean 1.013 (fits) and 1.039 (fitstable), with 49 cases more than 15 %
+apart. Every comparison therefore follows these rules.
+
+1. **Interleave.** `pixi run bench-ab` times every arm of a case (each
+   torchfits subject, and astropy and fitsio with `--peers`) in one session,
+   in rounds of one batch per arm whose order reverses every round
+   (A B, B A). Each torchfits subject runs in its own worker process from its
+   own venv (the wheel installed with `pip --no-deps` over this env), so two
+   releases are compared minutes apart, not hours.
+2. **Warm up.** Two untimed calls per arm, then batches sized from the
+   measured median (about 10 ms of calls) so tiny cases are not dominated by
+   per-call overhead. Fixtures are local and page-cache warm.
+3. **Sample until the CI is tight.** At least 6 rounds (8 in the gate), then
+   until the 95 % CI of every arm's median is within ±2 % (`--ci-target`) or
+   the case budget is spent. Every sample is kept with its round in
+   `samples.csv.gz`. `bench-all --ci-target 0.03` applies the same rule to the
+   full matrix.
+4. **Measure the noise floor.** `pixi run bench-noise-floor` runs two
+   independent sessions, each with two copies of one build, and records per
+   case the largest same-build effect, within and across sessions. The gate's
+   floor is `benchmarks/baselines/gate-noise-floor-linux-x86_64.csv`; floors
+   are per machine class, so measure one where the comparison runs (the gate
+   workflow's `noise-floor` mode does this on a GitHub runner). For contrast,
+   `benchmarks/baselines/bench-all-user-noise-floor-linux-x86_64.csv` is the
+   floor of two `bench-all --profile user` runs of 1.3.3 on the same host:
+   median 10 %, 90th percentile 41 % (images) and 28 % (tables), so one such
+   run cannot rank two releases.
+5. **Give a verdict.** `pixi run bench-compare` reports per case the ratio
+   candidate / baseline time (below 1: the candidate is faster) with a 95 %
+   bootstrap CI, paired by round when both arms come from one interleaved
+   run, and compares it with the case's floor (the measured floor × 1.5,
+   never below 5 %; cases the floor runs did not see use their domain's 90th
+   percentile):
+
+| Verdict | Rule |
+|---|---|
+| loss | ratio > 1 + floor and the CI lies above 1 |
+| win | ratio < 1 / (1 + floor) and the CI lies below 1 |
+| tie | otherwise: inside the noise, or not significant |
+| error | the candidate fails a case the baseline runs |
+
+A report opens with the geomean ratio and win/tie/loss counts, then the same
+per domain and per operation, then the losses, wins and slowest ties with
+both medians, the ratio, its CI and the floor used. A CI of `n/a` means the
+runs recorded no samples (`bench-all` output): the floor alone decides, so
+pass a floor measured from same-build `bench-all` runs
+(`bench-compare RUN1 RUN2 --write-noise-floor FILE`) or use `bench-ab`.
+
+```bash
+# two releases interleaved, with astropy and fitsio, then the verdicts
+pixi run bench-ab --suite standard --peers \
+  --subject old=torchfits==1.3.3 --subject new=dist/torchfits-*.whl --run-id rel
+pixi run bench-compare rel --base-subject old --cand-subject new \
+  --noise-floor benchmarks/baselines/gate-noise-floor-linux-x86_64.csv
+pixi run bench-compare rel --peers --cand-subject new   # vs the fastest peer
+# two bench-all runs (join runs with + to pool them as min-of-N)
+pixi run bench-compare RUN_A RUN_B --noise-floor FLOOR.csv
+```
+
+### PR gate
+
+`pixi run bench-gate --candidate <wheel>` runs the `gate` suite (image read
+small, large, scaled and MEF; cutouts of a plain and a RICE image; RICE and
+GZIP_2 reads and a RICE write; table read small and large, projection, row
+window and `where=`; a 300-card header; a `DataLoader` epoch) for the
+candidate and a baseline, interleaved, within 240 s of timing, and exits 1
+only on a loss or an error. The baseline is the latest PyPI release by
+default; pass `--baseline torchfits==X.Y.Z`, a wheel, or
+`--baseline-results <run>` for a published run (a cross-session comparison:
+noisier, unpaired). It writes `gate.md` and `gate_verdicts.csv` next to the
+run and appends the report to the GitHub job summary.
+
+`.github/workflows/bench-gate.yml` runs it on `workflow_dispatch` (pip specs
+or wheel URLs) and as a reusable workflow: torchfits calls it with
+`wheel-artifact` naming an artifact of its own run that holds the Linux
+x86_64 `cp312-abi3` wheel (optional `baseline`, `harness-ref`,
+`budget-seconds`); its `result` output is `pass` or `fail`.
+
 ### Disk to GPU
 
 True **disk→GPU** (GPUDirect Storage / cuFile, or a CFITSIO path that never
@@ -372,6 +454,9 @@ mmap-on and mmap-off peers are never cross-compared.
 | Script | Domain | Description |
 |---|---|---|
 | `bench_all.py` | fits / fitstable | FITS benchmark orchestrator |
+| `bench_ab.py` | all | Interleaved, adaptive runs of torchfits subjects and comparators (`pixi run bench-ab`); cases in `ab_cases.py` |
+| `scripts/bench_compare.py` | all | Per-case win / tie / loss verdicts with CIs and a noise floor (`pixi run bench-compare`) |
+| `scripts/bench_gate.py` | all | PR gate: candidate vs baseline build on the `gate` suite (`pixi run bench-gate`) |
 | `bench_fits_io.py` | fits | Image I/O across dtypes, sizes, compression, scaling, MEF, and cutouts |
 | `bench_fitstable_io.py` | fitstable | Table I/O across row counts, schemas, projection, row slicing, predicates, and streaming |
 | `bench_all.py` / `bench-fits` | fits | Published-results path |
