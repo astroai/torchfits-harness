@@ -336,7 +336,9 @@ def _write(
         import fitsio
 
         p = str(t / "fi_out.fits")
-        kw = {"compress": compress.split("_")[0].lower()} if compress else {}
+        # fitsio takes the CFITSIO codec names as is ("GZIP_2" is not "gzip",
+        # which is GZIP_1), so every arm writes with the same codec.
+        kw = {"compress": compress} if compress else {}
         return lambda: fitsio.write(p, data, clobber=True, **kw)
 
     return {"torchfits": tf, "astropy": ap, "fitsio": fi}
