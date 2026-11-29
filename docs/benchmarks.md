@@ -165,7 +165,17 @@ run and appends the report to the GitHub job summary.
 or wheel URLs) and as a reusable workflow: torchfits calls it with
 `wheel-artifact` naming an artifact of its own run that holds the Linux
 x86_64 `cp312-abi3` wheel (optional `baseline`, `harness-ref`,
-`budget-seconds`); its `result` output is `pass` or `fail`.
+`budget-seconds`); its `result` output is `pass` or `fail`. A caller builds
+the wheel in one job and hands it over:
+
+```yaml
+gate:
+  needs: wheel  # uploads the cibuildwheel cp312-manylinux_x86_64 wheel
+  uses: astroai/torchfits-harness/.github/workflows/bench-gate.yml@main
+  with:
+    wheel-artifact: perf-gate-wheel
+    baseline: torchfits  # latest PyPI release
+```
 
 ### Disk to GPU
 
