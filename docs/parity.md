@@ -144,6 +144,29 @@ coverage but are not archive data. IRAF `.imh` is not FITS and DES, Euclid and
 Rubin previews need archive accounts or multi-GB downloads; they are listed
 as gaps, not covered.
 
+## 8. Files torchfits writes pass fitsverify (plan §H7)
+
+`tests/test_written_files_pass_fitsverify.py` (in `pixi run test`) writes one
+fixture per torchfits writer -- images of every dtype and rank 1-4, every
+tile-compression codec and quantized floats, MEFs with `insert_hdu`,
+`write_subset` and `write_checksums`, the streaming image and table writers,
+binary, ASCII, variable-length, TDIM and tile-compressed tables, the row and
+column mutations, and the CLI's `compress`, `decompress`, `cutout`, `copy`
+and `setkey` -- and requires each to pass `fitsverify` with zero errors and
+to read back the written values in astropy, fitsio and CFITSIO direct.
+`pixi run verify-writes` goes further: it runs the harness's writing tests
+with every public torchfits writer wrapped, fitsverifies each file the moment
+it is written, and fails on any error (304 files, 0 errors on the 1.4.0
+candidate).
+
+`tests/test_verify_vs_fitsverify.py` checks `torchfits verify --strict`
+against fitsverify on the byte-level fixtures of torchfits' own strict tests
+(copied in `tests/verify_fixtures.py`): every file fitsverify reports an error
+in fails `--strict` (exit 4, or 3 when CFITSIO cannot open it), every
+warnings-only file passes, and valid files pass both. One warning is
+torchfits-only: two extensions whose EXTNAME differs only in case
+(fitsverify does not flag it; both pass the file).
+
 ---
 
 ## Scope & Design Philosophy

@@ -30,7 +30,7 @@ dev = "pip install -e . --no-deps"
 # `pixi run subject <wheel-or-spec>`, or build ../torchfits with subject-local.
 subject = "pip install --no-deps --force-reinstall"
 subject-local = "bash scripts/subject_local.sh"
-test ="pytest tests/test_fitsio_upstream_smoke.py tests/test_astropy_upstream_smoke.py tests/test_layout.py tests/test_verify_vs_fitsverify.py tests/test_bench_methodology.py tests/test_remote_servers.py tests/test_comparators.py -q"
+test ="pytest tests/test_fitsio_upstream_smoke.py tests/test_astropy_upstream_smoke.py tests/test_layout.py tests/test_verify_vs_fitsverify.py tests/test_bench_methodology.py tests/test_remote_servers.py tests/test_comparators.py tests/test_written_files_pass_fitsverify.py tests/test_cookbook.py -q"
 bench-cpp = "python benchmarks/bench_cpp_backend.py"
 # Corpus: the CI tier is ~15 MB of real archive files plus generated
 # synthetic mission layouts (~40 MB, offline); the full tier ~16 GB.
@@ -87,6 +87,9 @@ bench-gate = "python scripts/bench_gate.py"
 # full profile (`pixi run scorecard --profile full --release torchfits==X`)
 # is the one to publish, on a quiet host.
 scorecard = "python scripts/scorecard.py"
+# Every file the writing tests produce through torchfits, fitsverified as it
+# is written (tests/conftest.py; plan §H7). Fails on any fitsverify error.
+verify-writes = { cmd = "pytest tests/test_written_files_pass_fitsverify.py tests/test_write_parity.py tests/test_write_fidelity.py tests/test_write_read_identity.py tests/test_hdu_file_ops.py tests/test_table_file_ops.py tests/test_table_mutation_bounds.py -q", env = { TORCHFITS_HARNESS_VERIFY_WRITES = "1" } }
 # Usability cookbook (docs/cookbook.md): lines of code and wall time per task.
 cookbook = "python -m benchmarks.cookbook"
 # Comparators (docs/benchmarks.md#comparators): available, missing, unavailable.

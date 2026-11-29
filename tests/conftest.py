@@ -71,6 +71,102 @@ def _clear_env_profile(monkeypatch):
     yield
 
 
+# -- TORCHFITS_HARNESS_VERIFY_WRITES=1: fitsverify every torchfits write ------
+#
+# Plan §H7: every file a harness test writes through torchfits must pass
+# fitsverify with zero errors. With the variable set, the public writers are
+# wrapped for the session; after each successful call the written local file
+# is checked at once (before a test can corrupt it on purpose), and the
+# session fails when any had errors. `pixi run verify-writes` runs the
+# writing tests this way.
+
+_WRITERS = {
+    "torchfits": (
+        "write",
+        "write_tensor",
+        "write_subset",
+        "insert_hdu",
+        "replace_hdu",
+        "delete_hdu",
+        "write_checksums",
+    ),
+    "torchfits.table": (
+        "write",
+        "append_rows",
+        "insert_rows",
+        "update_rows",
+        "delete_rows",
+        "insert_column",
+        "replace_column",
+        "rename_columns",
+        "drop_columns",
+    ),
+}
+_VERIFY_FAILURES: list[str] = []
+_VERIFIED: list[int] = [0]
+
+
+def _fitsverify_errors(path):
+    import re
+    import shutil
+    import subprocess
+
+    exe = shutil.which("fitsverify")
+    r = subprocess.run([exe, "-q", str(path)], capture_output=True, text=True)
+    if "verification OK" in r.stdout:
+        return 0, r.stdout
+    m = re.search(r"(\d+) warnings? and (\d+) errors?", r.stdout)
+    return (int(m.group(2)) if m else -1), r.stdout + r.stderr
+
+
+def _wrap_writer(fn, label):
+    import functools
+    import os
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        out = fn(*args, **kwargs)
+        path = kwargs.get("path", args[0] if args else None)
+        if isinstance(path, (str, os.PathLike)) and os.path.isfile(path):
+            _VERIFIED[0] += 1
+            errors, report = _fitsverify_errors(path)
+            if errors:
+                _VERIFY_FAILURES.append(f"{label}({path}): {report.strip()[-300:]}")
+        return out
+
+    return wrapper
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _verify_torchfits_writes():
+    import os
+    import shutil
+
+    if (
+        os.environ.get("TORCHFITS_HARNESS_VERIFY_WRITES") != "1"
+        or torchfits is None
+        or shutil.which("fitsverify") is None
+    ):
+        yield
+        return
+    import importlib
+
+    mp = pytest.MonkeyPatch()
+    for mod_name, names in _WRITERS.items():
+        mod = importlib.import_module(mod_name)
+        for name in names:
+            fn = getattr(mod, name, None)
+            if fn is not None:
+                mp.setattr(mod, name, _wrap_writer(fn, f"{mod_name}.{name}"))
+    yield
+    mp.undo()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if _VERIFY_FAILURES and session.exitstatus == 0:
+        session.exitstatus = 1
+
+
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
     """Name the subject and say how many tests skipped for an unfetched corpus.
 
@@ -80,6 +176,13 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     """
     if config.get_verbosity() < 0:
         terminalreporter.write_line(_subject_line())
+    if _VERIFIED[0]:
+        terminalreporter.write_line(
+            f"fitsverify: {_VERIFIED[0]} torchfits-written file(s) checked, "
+            f"{len(_VERIFY_FAILURES)} with errors"
+        )
+        for line in _VERIFY_FAILURES:
+            terminalreporter.write_line("  " + line)
     skipped = terminalreporter.stats.get("skipped", [])
     missing = [
         report
