@@ -76,11 +76,12 @@ bench-cfitsio-direct = "bash scripts/bench_cfitsio_direct.sh"
 bench-release-scorecard = "bash scripts/bench_release_scorecard.sh"
 bench-median-stack = "python benchmarks/bench_median_stack.py"
 bench-metadata = "python benchmarks/bench_metadata.py"
-# Methodology (docs/benchmarks.md#methodology): interleaved adaptive runs and
-# per-case verdicts against a measured noise floor.
+# Methodology (docs/benchmarks.md#methodology): interleaved adaptive runs,
+# per-case verdicts against a measured noise floor, and the PR gate.
 bench-ab = "python benchmarks/bench_ab.py"
 bench-compare = "python scripts/bench_compare.py"
 bench-noise-floor = "python scripts/bench_noise_floor.py"
+bench-gate = "python scripts/bench_gate.py"
 
 [pypi-dependencies]
 torchfits-harness = { path = ".", editable = true }

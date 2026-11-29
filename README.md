@@ -17,6 +17,7 @@ pixi run test          # fitsio and astropy upstream smokes
 pixi run bench-cpp     # bounded C++ backend comparison
 pixi run corpus-fetch  # real archive files, gitignored (~8 MB for the CI tier)
 pixi run corpus-test   # value parity against astropy/fitsio and pure CFITSIO
+pixi run bench-gate --candidate dist/torchfits-*.whl  # PR gate vs the latest release
 ```
 
 torchfits is the subject under test, not a locked dependency: `pixi install`

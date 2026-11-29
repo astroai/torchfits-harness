@@ -28,6 +28,7 @@ Pixi sets `PYTHONNOUSERSITE=1`. Do not install into `~/.local`.
 |---|---|
 | During edits | `pixi run test` |
 | Bounded comparison | `pixi run bench-cpp` |
+| Candidate vs baseline build | `pixi run bench-gate --candidate <wheel>` |
 | Larger suites | `pixi run bench-fits`, `pixi run bench-all` |
 
 Do not auto-run full benchmark suites or launch CANFAR jobs.

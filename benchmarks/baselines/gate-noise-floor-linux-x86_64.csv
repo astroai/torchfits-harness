@@ -1,0 +1,17 @@
+domain,case_id,operation,method,mode,mmap_target,floor_rel,n_pairs
+compressed,compressed_gzip2_int32,read_full,torchfits,default,auto,0.0250,4
+compressed,compressed_rice_int16,read_full,torchfits,default,auto,0.0217,4
+compressed,compressed_write_rice_int16,write,torchfits,default,auto,0.0357,4
+cutout,cutout_large_64,cutout,torchfits,default,auto,0.0268,4
+cutout,cutout_rice_100,cutout,torchfits,default,auto,0.0288,4
+header,header_300_cards,read_header,torchfits,default,auto,0.0252,4
+image,image_large_float32,read_full,torchfits,default,auto,0.1173,4
+image,image_mef_ext5,read_full,torchfits,default,auto,0.0498,4
+image,image_scaled_int16,read_full,torchfits,default,auto,0.0407,4
+image,image_small_int16,read_full,torchfits,default,auto,0.0259,4
+loader,loader_epoch_64,epoch,torchfits,default,auto,0.0668,4
+table,table_large_projection,projection,torchfits,default,auto,0.1146,4
+table,table_large_read,read_full,torchfits,default,auto,0.0467,4
+table,table_large_rows,row_slice,torchfits,default,auto,0.0146,4
+table,table_large_where,where,torchfits,default,auto,0.0336,4
+table,table_small_read,read_full,torchfits,default,auto,0.0689,4
