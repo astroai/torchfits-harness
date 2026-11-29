@@ -6,18 +6,18 @@ Each cell: **lines** of code (imports included; shell: commands) / median wall t
 
 | task | what | torchfits | astropy | fitsio | torchfits CLI | CFITSIO tools | fewest lines (Python) |
 |---|---|---|---|---|---|---|---|
-| Open / inspect | list the HDUs of a 9-HDU MEF | 3 / 432 µs | 3 / 2.93 ms | 3 / 129 µs | 1 / 136 ms | n/a | 3 (astropy, fitsio, torchfits) ✓ |
-| Read image | read a 2048x2048 float32 image | 2 / 2.15 ms | 2 / 286 µs | 2 / 3.68 ms | n/a |  | 2 (astropy, fitsio, torchfits) ✓ |
-| Cutout | 64x64 pixels at (1000, 1000) | 2 / 53.8 µs | 3 / 907 µs | 3 / 87.5 µs | 1 / 1.39 s | 1 / 5.76 ms | 2 (torchfits) ✓ |
-| Read table subset | 2 of 8 columns, rows 100000-101000 of 200k | 2 / 137 µs | 4 / 2.79 ms | 2 / 138 µs | 1 / 275 ms |  | 2 (fitsio, torchfits) ✓ |
-| Filter | rows with MAG > 25 of 200k | 2 / 3 ms | 3 / 6.42 ms | 3 / 5.63 ms | 1 / 746 ms | 1 / 11.2 ms | 2 (torchfits) ✓ |
-| Convert | a 200k-row table to Parquet | 3 / 96.4 ms | 2 / 96.3 ms | 5 / 121 ms | 1 / 568 ms |  | 2 (astropy) ✗ |
-| Write | a 1024x1024 float32 image | 2 / 1.23 ms | 2 / 2.96 ms | 2 / 2.35 ms |  |  | 2 (astropy, fitsio, torchfits) ✓ |
-| Compress | a 1024x1024 int16 image with RICE_1 | 2 / 6.19 ms | 2 / 30.9 ms | 2 / 14.4 ms | 1 / 1.37 s | 1 / 18.6 ms | 2 (astropy, fitsio, torchfits) ✓ |
-| Edit header | set OBJECT in the primary header, in place | n/a | 2 / 5.15 ms | 3 / 287 µs | 1 / 148 ms | n/a | 2 (astropy) ✗ (no torchfits recipe) |
-| Verify | check a MEF's checksums / conformance | 2 / 656 µs | 3 / 7.66 ms | 3 / 582 µs | 1 / 142 ms | 1 / 6.32 ms | 2 (torchfits) ✓ |
-| Append rows | 1000 rows to a 200k-row table, in place | 2 / 746 µs | 8 / 127 ms | 3 / 569 µs | n/a | n/a | 2 (torchfits) ✓ |
-| Build a DataLoader | one epoch over 64 stamp files, batch 16 | 3 / 1.75 ms | 9 / 21.2 ms | 9 / 3.01 ms | n/a | n/a | 3 (torchfits) ✓ |
+| Open / inspect | list the HDUs of a 9-HDU MEF | 3 / 243 µs | 3 / 1.93 ms | 3 / 77.4 µs | 1 / 130 ms | n/a | 3 (astropy, fitsio, torchfits) ✓ |
+| Read image | read a 2048x2048 float32 image | 2 / 2.24 ms | 2 / 257 µs | 2 / 3.48 ms | n/a |  | 2 (astropy, fitsio, torchfits) ✓ |
+| Cutout | 64x64 pixels at (1000, 1000) | 2 / 38.3 µs | 3 / 1.09 ms | 3 / 104 µs | 1 / 229 ms | 1 / 6.93 ms | 2 (torchfits) ✓ |
+| Read table subset | 2 of 8 columns, rows 100000-101000 of 200k | 2 / 202 µs | 4 / 3.59 ms | 2 / 293 µs | 1 / 246 ms |  | 2 (fitsio, torchfits) ✓ |
+| Filter | rows with MAG > 25 of 200k | 2 / 2.19 ms | 3 / 6.77 ms | 3 / 5.51 ms | 1 / 516 ms | 1 / 12.7 ms | 2 (torchfits) ✓ |
+| Convert | a 200k-row table to Parquet | 2 / 104 ms | 2 / 102 ms | 5 / 127 ms | 1 / 565 ms |  | 2 (astropy, torchfits) ✓ |
+| Write | a 1024x1024 float32 image | 2 / 1.14 ms | 2 / 3.21 ms | 2 / 1.96 ms |  |  | 2 (astropy, fitsio, torchfits) ✓ |
+| Compress | a 1024x1024 int16 image with RICE_1 | 2 / 7.24 ms | 2 / 26.1 ms | 2 / 11.7 ms | 1 / 251 ms | 1 / 21.7 ms | 2 (astropy, fitsio, torchfits) ✓ |
+| Edit header | set OBJECT in the primary header, in place | 2 / 478 µs | 2 / 6.51 ms | 3 / 343 µs | 1 / 205 ms | n/a | 2 (astropy, torchfits) ✓ |
+| Verify | check a MEF's checksums / conformance | 2 / 1.04 ms | 3 / 14.3 ms | 3 / 984 µs | 1 / 209 ms | 1 / 8.43 ms | 2 (torchfits) ✓ |
+| Append rows | 1000 rows to a 200k-row table, in place | 2 / 1.21 ms | 8 / 122 ms | 3 / 692 µs | n/a | n/a | 2 (torchfits) ✓ |
+| Build a DataLoader | one epoch over 64 stamp files, batch 16 | 3 / 2.02 ms | 9 / 19.8 ms | 9 / 2.2 ms | n/a | n/a | 3 (torchfits) ✓ |
 
 Notes:
 
@@ -32,7 +32,6 @@ Notes:
 - Convert, fitsio: fitsio returns big-endian arrays; Arrow needs native order
 - Compress, torchfits CLI: file to file
 - Compress, CFITSIO tools: fpack, file to file
-- Edit header, torchfits: no in-place header API in Python; use `torchfits setkey`
 - Edit header, CFITSIO tools: modhead is not in the conda-forge cfitsio package
 - Verify, torchfits: checksums only; standard conformance is `torchfits verify --strict`
 - Verify, astropy: checksums (warnings) and astropy's own structural rules
@@ -223,9 +222,8 @@ A 200k-row table to Parquet.
 **torchfits**
 
 ```python
-import pyarrow.parquet as pq
 import torchfits
-pq.write_table(torchfits.table.read(TABLE), OUT_PARQUET)
+torchfits.table.write_parquet(OUT_PARQUET, TABLE)
 ```
 
 **astropy**
@@ -316,6 +314,13 @@ fpack -r -O {OUT} {IMAGE_I16}
 ### Edit header
 
 Set OBJECT in the primary header, in place.
+
+**torchfits**
+
+```python
+import torchfits
+torchfits.update_header(EDIT, {"OBJECT": "NGC 1234"}, hdu=0)
+```
 
 **astropy**
 

@@ -282,9 +282,8 @@ RECIPES: tuple[Recipe, ...] = (
         "convert",
         "torchfits",
         """
-        import pyarrow.parquet as pq
         import torchfits
-        pq.write_table(torchfits.table.read(TABLE), OUT_PARQUET)
+        torchfits.table.write_parquet(OUT_PARQUET, TABLE)
         """,
     ),
     _r(
@@ -378,6 +377,14 @@ RECIPES: tuple[Recipe, ...] = (
         note="fpack, file to file",
     ),
     # -- edit header -------------------------------------------------------
+    _r(
+        "edit_header",
+        "torchfits",
+        """
+        import torchfits
+        torchfits.update_header(EDIT, {"OBJECT": "NGC 1234"}, hdu=0)
+        """,
+    ),
     _r(
         "edit_header",
         "astropy",
@@ -517,10 +524,6 @@ RECIPES: tuple[Recipe, ...] = (
 
 #: Tasks with no recipe for a library, and why (reported, not left blank).
 NOT_APPLICABLE: dict[tuple[str, str], str] = {
-    (
-        "edit_header",
-        "torchfits",
-    ): "no in-place header API in Python; use `torchfits setkey`",
     (
         "open_inspect",
         "CFITSIO tools",
