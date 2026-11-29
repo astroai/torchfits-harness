@@ -214,7 +214,7 @@ def cases(matrix_env):
         "cache": (
             ["cache", "ls", "--dir", str(root / "cache_dir")],
             ["cache", "ls", "--layout", "bogus", "--dir", str(root / "cache_dir")],
-            ["cache", "stage", missing, "--to", str(root / "stage_dir"), "-q"],
+            ["cache", "stage", missing, "--to", str(root / "stage_dir")],
         ),
     }
     return {cmd: rows[cmd] for cmd in _COMMANDS}
