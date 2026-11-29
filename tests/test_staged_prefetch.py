@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from unittest import mock
 
 import numpy as np
 import pytest
@@ -99,8 +97,9 @@ def test_staged_cutout_custom_generator(mosaic_fits_files):
         assert s[0, 0] == 0.0
 
 
-def test_staged_cutout_remote_mock_and_cleanup(tmp_path):
-    """Test simulated remote URLs with ephemeral staging and automatic post-sampling cleanup."""
+def test_staged_cutout_remote_mock_and_cleanup(tmp_path, fits_http):
+    """Remote URLs (a loopback HTTP server) with ephemeral staging and
+    automatic post-sampling cleanup."""
     scratch = tmp_path / "scratch"
     scratch.mkdir()
 
@@ -108,35 +107,25 @@ def test_staged_cutout_remote_mock_and_cleanup(tmp_path):
     fits.PrimaryHDU(np.zeros((50, 50), dtype=np.float32)).writeto(
         str(real_mosaic), overwrite=True
     )
+    body = real_mosaic.read_bytes()
+    server = fits_http({"/mosaics/tile1.fits": body, "/mosaics/tile2.fits": body})
 
-    def _mock_download(url, dest, *, scope=None):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        import shutil
+    remote_urls = [server.url("mosaics/tile1.fits"), server.url("mosaics/tile2.fits")]
+    ds = FitsStagedCutoutIterableDataset(
+        remote_urls,
+        cutouts_per_file=2,
+        cutout_size=16,
+        staging_dir=scratch,
+        cleanup=True,
+    )
 
-        tmp = dest.with_suffix(dest.suffix + ".partial")
-        shutil.copy(str(real_mosaic), str(tmp))
-        tmp.replace(dest)
-        return dest
+    stamps = list(ds)
+    assert len(stamps) == 4
+    assert len(server.gets()) == 2, server.gets()
 
-    with mock.patch("torchfits.data.remote._download", side_effect=_mock_download):
-        remote_urls = [
-            "https://archive.example.org/mosaics/tile1.fits",
-            "https://archive.example.org/mosaics/tile2.fits",
-        ]
-        ds = FitsStagedCutoutIterableDataset(
-            remote_urls,
-            cutouts_per_file=2,
-            cutout_size=16,
-            staging_dir=scratch,
-            cleanup=True,
-        )
-
-        stamps = list(ds)
-        assert len(stamps) == 4
-
-        # Verify that temporary downloaded files were cleaned up
-        remaining = list(scratch.glob("*.fits"))
-        assert len(remaining) == 0
+    # Verify that temporary downloaded files were cleaned up
+    remaining = list(scratch.rglob("*.fits"))
+    assert len(remaining) == 0
 
 
 def test_ephemeral_scratch_dir(monkeypatch, tmp_path):
@@ -208,7 +197,7 @@ def test_staged_cutout_multi_hdu_and_companions(tmp_path):
     assert torch.allclose(ratio, torch.full_like(ratio, 2.0))
 
 
-def test_make_loader_staged_remote_downloads_once(tmp_path, monkeypatch):
+def test_make_loader_staged_remote_downloads_once(tmp_path, monkeypatch, fits_http):
     """make_loader must not fetch staged remotes a second time.
 
     ``FitsStagedCutoutIterableDataset`` stages its own copies under
@@ -216,7 +205,6 @@ def test_make_loader_staged_remote_downloads_once(tmp_path, monkeypatch):
     full-file prefetch would download each remote twice (once into the remote
     cache, once into staging) and leave a dead copy behind.
     """
-    import shutil
 
     from torchfits.data import make_loader
 
@@ -229,37 +217,27 @@ def test_make_loader_staged_remote_downloads_once(tmp_path, monkeypatch):
         str(real_mosaic), overwrite=True
     )
 
-    calls: list[tuple[str, Path]] = []
+    server = fits_http({"/mosaics/only-tile.fits": real_mosaic.read_bytes()})
 
-    def _mock_download(url, dest, *, scope=None):
-        calls.append((url, Path(dest)))
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(dest.suffix + ".partial")
-        shutil.copy(str(real_mosaic), str(tmp))
-        tmp.replace(dest)
-        return dest
-
-    with mock.patch("torchfits.data.remote._download", side_effect=_mock_download):
-        ds = FitsStagedCutoutIterableDataset(
-            ["https://archive.example.org/mosaics/only-tile.fits"],
-            cutouts_per_file=2,
-            cutout_size=16,
-            staging_dir=scratch,
-            cleanup=True,
-        )
-        loader = make_loader(ds, batch_size=2, num_workers=0)
-        n = sum(batch.shape[0] for batch in loader)
+    ds = FitsStagedCutoutIterableDataset(
+        [server.url("mosaics/only-tile.fits")],
+        cutouts_per_file=2,
+        cutout_size=16,
+        staging_dir=scratch,
+        cleanup=True,
+    )
+    loader = make_loader(ds, batch_size=2, num_workers=0)
+    n = sum(batch.shape[0] for batch in loader)
 
     assert n == 2
-    # Deterministic count proof: exactly one download per remote URL, and it
-    # lands in the dataset's own staging directory.
-    assert len(calls) == 1, calls
-    assert scratch in calls[0][1].parents
+    # Deterministic count proof: exactly one download per remote URL (the
+    # server counts them), staged by the dataset, not into the remote cache.
+    assert len(server.gets()) == 1, server.gets()
     assert not (tmp_path / "remote_cache").exists()
 
 
 def test_concurrent_staged_iterators_do_not_yank_each_others_files(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, fits_http
 ):
     """Two iterators sharing a staging dir must not delete files out from
     under each other's resolve->open window (r3b-08 regression).
@@ -271,7 +249,6 @@ def test_concurrent_staged_iterators_do_not_yank_each_others_files(
     has finished. Fixed by per-iterator private staging dirs
     (``FitsStagedCutoutIterableDataset._stage_root``).
     """
-    import shutil
     import threading
 
     import torchfits.io
@@ -281,16 +258,10 @@ def test_concurrent_staged_iterators_do_not_yank_each_others_files(
         str(real_mosaic), overwrite=True
     )
 
-    def _mock_download(url, dest, *, scope=None):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(dest.suffix + ".partial")
-        shutil.copy(str(real_mosaic), str(tmp))
-        tmp.replace(dest)
-        return dest
-
+    server = fits_http({"/mosaics/shared-tile.fits": real_mosaic.read_bytes()})
     scratch = tmp_path / "scratch"
     scratch.mkdir()
-    url = "https://archive.example.org/mosaics/shared-tile.fits"
+    url = server.url("mosaics/shared-tile.fits")
     mk = dict(
         cutouts_per_file=2,
         cutout_size=16,
@@ -323,15 +294,14 @@ def test_concurrent_staged_iterators_do_not_yank_each_others_files(
         except BaseException as exc:  # noqa: BLE001 - recorded for assertion
             errors.append(exc)
 
-    with mock.patch("torchfits.data.remote._download", side_effect=_mock_download):
-        thread_a = threading.Thread(target=run_a)
-        thread_a.start()
-        assert a_opening.wait(timeout=10)
-        # B stages the same shared file, reads it, and cleanup=True deletes it
-        # while A sits in its resolve->open window.
-        got_b = list(ds_b)
-        b_finished.set()
-        thread_a.join(timeout=30)
+    thread_a = threading.Thread(target=run_a)
+    thread_a.start()
+    assert a_opening.wait(timeout=10)
+    # B stages the same shared file, reads it, and cleanup=True deletes it
+    # while A sits in its resolve->open window.
+    got_b = list(ds_b)
+    b_finished.set()
+    thread_a.join(timeout=30)
 
     assert not thread_a.is_alive()
     assert len(got_b) == 2

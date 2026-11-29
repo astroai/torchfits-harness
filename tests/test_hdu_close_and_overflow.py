@@ -17,6 +17,7 @@ import torchfits
 from astropy.io import fits as afits
 from torchfits._hdu.tensor_hdu import TensorHDU
 from torchfits.data import remote as remote_mod
+from torchfits_harness import subject_at_least
 
 
 def _extension_subprocess_env() -> dict[str, str]:
@@ -286,32 +287,36 @@ def test_no_cpp_read_starts_after_mark_closed_returns_mid_read():
     assert closed.is_set()
 
 
-def test_prefetch_error_surfaces_on_resolve(tmp_path):
+def test_prefetch_error_surfaces_on_resolve(tmp_path, fits_http):
     """A failed background prefetch is re-raised by the next resolve.
 
-    The error store is keyed by torchfits internals (since the RC by
-    ``(url, dest)``), so the failure is produced the way a user hits it: a
-    prefetch whose download fails, then a resolve of the same URL. The resolve
-    must raise that stored error, not silently start a second download.
+    The failure is produced the way a user hits it: a prefetch whose download
+    fails (the loopback server answers 404), then a resolve of the same URL.
+    The resolve must raise that stored error, not silently start another
+    download: no GET may reach the server after the prefetch reported its
+    failure (the ``RuntimeWarning`` it emits once the error is stored).
     """
-    url = "https://example.test/missing.fits"
-    calls: list[str] = []
+    import time
+    import warnings
 
-    def _fail(u, dest, *, scope=None):
-        calls.append(u)
-        raise RuntimeError("prefetch boom")
+    server = fits_http({})
+    server.fail["/missing.fits"] = 404
+    url = server.url("missing.fits")
+    cache = tmp_path / "cache"
 
-    with mock.patch.object(remote_mod, "_download", side_effect=_fail):
-        with pytest.warns(RuntimeWarning, match="prefetch boom"):
-            remote_mod.prefetch_urls([url], cache_dir=tmp_path)
-            with remote_mod._prefetch_lock:
-                threads = list(remote_mod._prefetch_threads.values())
-            for t in threads:
-                t.join(timeout=5)
-        with pytest.raises(RuntimeError, match="prefetch boom"):
-            remote_mod.resolve_local_path(url, cache_dir=tmp_path)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        remote_mod.prefetch_urls([url], cache_dir=cache)
+        deadline = time.monotonic() + 10
+        while not any("prefetch failed" in str(w.message) for w in caught):
+            assert time.monotonic() < deadline, "the prefetch never reported"
+            time.sleep(0.01)
+    fetched = len(server.gets())
+    assert fetched >= 1
 
-    assert calls == [url], "resolve retried the download instead of surfacing it"
+    with pytest.raises(OSError, match="404"):
+        remote_mod.resolve_local_path(url, cache_dir=cache)
+    assert len(server.gets()) == fetched, "resolve retried the download"
 
 
 def test_mutation_barrier_does_not_clear_global_cache(tmp_path):
@@ -377,7 +382,13 @@ def test_table_data_accessor_preserves_rank():
 
 
 def test_pathological_naxis_product_raises(tmp_path):
-    """Absurd NAXISn values must fail before under-allocating a buffer."""
+    """Absurd NAXISn values must fail before under-allocating a buffer.
+
+    torchfits 1.3 stopped at its native NAXIS-product guard. 1.4.0 checks the
+    declared data size against the file first and refuses the file as
+    truncated (``TruncatedFITSError``, a ``RuntimeError`` too) before any
+    allocation, so the guard is not reached for a file this short.
+    """
     cards = [
         f"{'SIMPLE':<8}= {'T':>20}",
         f"{'BITPIX':<8}= {-32:>20}",
@@ -390,6 +401,11 @@ def test_pathological_naxis_product_raises(tmp_path):
     hdr += b" " * ((2880 - (len(hdr) % 2880)) % 2880)
     path = tmp_path / "overflow.fits"
     path.write_bytes(hdr)
+    if subject_at_least("1.4.0"):
+        with pytest.raises(torchfits.TruncatedFITSError, match="truncated") as exc:
+            torchfits.read_tensor(str(path), hdu=0)
+        assert isinstance(exc.value, RuntimeError)
+        return
     with pytest.raises(RuntimeError, match="NAXIS product overflow"):
         torchfits.read_tensor(str(path), hdu=0)
 

@@ -553,34 +553,25 @@ class TestMakeLoader:
         # Custom collate returns a tensor (not the default tuple)
         assert isinstance(batch, torch.Tensor)
 
-    def test_remote_files_download_once(self, tmp_path, monkeypatch):
+    def test_remote_files_download_once(self, tmp_path, fits_http):
         """A remote URL listed twice is fetched once and served from the cache.
 
         Since torchfits 1.3.1 ``make_loader`` is a plain DataLoader factory; the
         remote prefetch belongs to the dataset, so that is what is exercised.
+        The file is served by a loopback HTTP server, which counts the fetches.
         """
-        from unittest import mock
-
         import torchfits
 
-        monkeypatch.setenv("TORCHFITS_REMOTE_CACHE", str(tmp_path / "remote_cache"))
         source = tmp_path / "served.fits"
         torchfits.write_tensor(str(source), torch.ones(3, 3), overwrite=True)
-        body = source.read_bytes()
-        url = "https://archive.example.org/tiles/map-tile.fits"
-        calls: list[str] = []
+        server = fits_http({"/tiles/map-tile.fits": source.read_bytes()})
+        url = server.url("tiles/map-tile.fits")
 
-        def _mock_download(u, dest, *, scope=None):
-            calls.append(u)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(body)  # real FITS bytes: torchfits refuses others
-            return dest
-
-        with mock.patch("torchfits.data.remote._download", side_effect=_mock_download):
-            ds = FitsImageDataset([url, url])
-            batches = list(make_loader(ds, batch_size=1, shuffle=False))
+        ds = FitsImageDataset([url, url])
+        batches = list(make_loader(ds, batch_size=1, shuffle=False))
         assert len(batches) == 2
-        assert calls == [url]
+        assert torch.equal(batches[0][0].reshape(3, 3), torch.ones(3, 3))
+        assert len(server.gets()) == 1, server.gets()
 
     def test_drop_last(self, temp_image_dir):
         """TS-011: the fixture is 8 files, so batch_size=6 leaves a short tail.

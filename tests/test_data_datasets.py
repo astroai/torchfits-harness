@@ -87,7 +87,25 @@ def test_cache_root_xdg(tmp_path, monkeypatch):
     assert cache_root() == tmp_path / "xdg" / "torchfits"
 
 
-def test_resolve_local_path_waits_for_inflight_prefetch(tmp_path, monkeypatch):
+def _small_fits(tmp_path) -> bytes:
+    path = tmp_path / "served.fits"
+    fits.PrimaryHDU(np.arange(16, dtype=np.float32).reshape(4, 4)).writeto(
+        str(path), overwrite=True
+    )
+    return path.read_bytes()
+
+
+def _no_second_get(server, path: str, seconds: float = 0.5) -> None:
+    """Give a duplicate fetch *seconds* to reach the (held) server."""
+    import time
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        assert len(server.gets(path)) == 1, f"duplicate fetch: {server.gets(path)}"
+        time.sleep(0.01)
+
+
+def test_resolve_local_path_waits_for_inflight_prefetch(tmp_path, fits_http):
     """resolve_local_path must not race a concurrent prefetch for the same URL.
 
     Regression: prefetch_urls() starts a background download for the
@@ -96,130 +114,69 @@ def test_resolve_local_path_waits_for_inflight_prefetch(tmp_path, monkeypatch):
     to the same temp file whenever the caller reached that file before the
     prefetch finished (duplicate work, and a real corruption risk since both
     downloads write the same ".partial" path).
+
+    The loopback server holds the prefetch's GET until the resolver has had
+    time to send its own; exactly one GET may arrive.
     """
     import threading
-    from unittest import mock
 
     import torchfits.data.remote as remote
 
-    calls: list[str] = []
-    started = threading.Event()
-    release = threading.Event()
-    # Set when resolve_local_path observes the live prefetch thread and is
-    # about to join it. The download stays blocked until that happens, so
-    # ordering does not depend on sleep.
-    observed_inflight = threading.Event()
-
-    def _slow_download(url, dest, *, scope=None):
-        calls.append(url)
-        started.set()
-        if not release.wait(timeout=2):
-            raise AssertionError("in-flight prefetch was not released")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text("data")
-        return dest
-
-    orig_is_alive = threading.Thread.is_alive
-
-    def _is_alive(self) -> bool:
-        alive = orig_is_alive(self)
-        if alive and self.name == "torchfits-prefetch":
-            observed_inflight.set()
-        return alive
-
-    url = "https://example.test/warm-cache.fits"
+    body = _small_fits(tmp_path)
+    server = fits_http({"/warm-cache.fits": body}, hold=True)
+    url = server.url("warm-cache.fits")
+    cache = tmp_path / "cache"
     outputs: list[str] = []
-    monkeypatch.setattr(threading.Thread, "is_alive", _is_alive)
-    with mock.patch.object(remote, "_download", side_effect=_slow_download):
-        remote.prefetch_urls([url], cache_dir=tmp_path)
-        assert started.wait(timeout=1), "prefetch download did not start"
-        resolver = threading.Thread(
-            target=lambda: outputs.append(
-                remote.resolve_local_path(url, cache_dir=tmp_path)
-            )
-        )
-        resolver.start()
-        try:
-            assert observed_inflight.wait(timeout=1), (
-                "resolve_local_path did not observe the in-flight prefetch"
-            )
-        finally:
-            release.set()
-            resolver.join(timeout=2)
+
+    remote.prefetch_urls([url], cache_dir=cache)
+    assert server.arrived.wait(timeout=5), "prefetch download did not start"
+    resolver = threading.Thread(
+        target=lambda: outputs.append(remote.resolve_local_path(url, cache_dir=cache))
+    )
+    resolver.start()
+    try:
+        _no_second_get(server, "/warm-cache.fits")
+    finally:
+        server.release.set()
+        resolver.join(timeout=10)
 
     assert not resolver.is_alive()
-    assert len(calls) == 1, f"expected exactly one download, got {len(calls)}"
+    assert len(server.gets()) == 1, server.gets()
     assert len(outputs) == 1
-    assert Path(outputs[0]).read_text() == "data"
+    assert Path(outputs[0]).read_bytes() == body
 
 
-def test_concurrent_resolve_local_path_downloads_once(tmp_path, monkeypatch):
+def test_concurrent_resolve_local_path_downloads_once(tmp_path, fits_http):
     import threading
-    from unittest import mock
 
     import torchfits.data.remote as remote
 
-    calls: list[str] = []
-    started = threading.Event()
-    release = threading.Event()
-    # Second resolve has entered _download_once while the first download is
-    # still blocked, so release is not a stand-in for scheduler delay.
-    second_entered = threading.Event()
-
-    def _slow_download(url, dest, *, scope=None):
-        calls.append(url)
-        started.set()
-        if not release.wait(timeout=2):
-            raise AssertionError("in-flight download was not released")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text("data")
-        return dest
-
-    real_download_once = remote._download_once
-    entrants = 0
-    entrants_lock = threading.Lock()
-
-    def _download_once(cache_key, url, dest, **kwargs):
-        nonlocal entrants
-        with entrants_lock:
-            entrants += 1
-            if entrants >= 2:
-                second_entered.set()
-        return real_download_once(cache_key, url, dest, **kwargs)
-
-    url = "https://example.test/cold-cache.fits"
+    body = _small_fits(tmp_path)
+    server = fits_http({"/cold-cache.fits": body}, hold=True)
+    url = server.url("cold-cache.fits")
+    cache = tmp_path / "cache"
     outputs: list[str] = []
-    with (
-        mock.patch.object(remote, "_download_once", side_effect=_download_once),
-        mock.patch.object(remote, "_download", side_effect=_slow_download),
-    ):
-        first = threading.Thread(
-            target=lambda: outputs.append(
-                remote.resolve_local_path(url, cache_dir=tmp_path)
-            )
-        )
-        second = threading.Thread(
-            target=lambda: outputs.append(
-                remote.resolve_local_path(url, cache_dir=tmp_path)
-            )
-        )
-        first.start()
-        assert started.wait(timeout=1), "first download did not start"
-        second.start()
-        try:
-            assert second_entered.wait(timeout=1), (
-                "second resolve did not reach the in-flight download"
-            )
-        finally:
-            release.set()
-            first.join(timeout=2)
-            second.join(timeout=2)
+
+    def resolve() -> None:
+        outputs.append(remote.resolve_local_path(url, cache_dir=cache))
+
+    first = threading.Thread(target=resolve)
+    second = threading.Thread(target=resolve)
+    first.start()
+    assert server.arrived.wait(timeout=5), "first download did not start"
+    second.start()
+    try:
+        _no_second_get(server, "/cold-cache.fits")
+    finally:
+        server.release.set()
+        first.join(timeout=10)
+        second.join(timeout=10)
 
     assert not first.is_alive()
     assert not second.is_alive()
-    assert len(calls) == 1
+    assert len(server.gets()) == 1, server.gets()
     assert len(outputs) == 2
-    assert Path(outputs[0]).read_text() == "data"
+    assert all(Path(out).read_bytes() == body for out in outputs)
 
 
 def test_remote_cache_path_stable(tmp_path, monkeypatch):
@@ -443,7 +400,7 @@ class TestStagedCutoutSafety:
                 [str(three_band_fits)], cutout_size=0, hdu="G"
             )
 
-    def test_duplicate_urls_download_once_and_survive_cleanup(self, tmp_path):
+    def test_duplicate_urls_download_once_and_survive_cleanup(self, tmp_path, fits_http):
         """A staged copy must outlive every occurrence of its URL.
 
         ``cleanup=True`` used to unlink the staged file after the first
@@ -451,39 +408,25 @@ class TestStagedCutoutSafety:
         concurrent iterator could crash in its resolve->open window on the
         unlinked path.
         """
-        import shutil
-        from unittest import mock
-
-        import torchfits.data.remote as remote
         from torchfits.data import FitsStagedCutoutIterableDataset
 
         mosaic = tmp_path / "mosaic.fits"
         fits.PrimaryHDU(np.zeros((8, 8), dtype=np.float32)).writeto(
             str(mosaic), overwrite=True
         )
+        server = fits_http({"/mosaics/dup.fits": mosaic.read_bytes()})
+        url = server.url("mosaics/dup.fits")
 
-        calls: list[str] = []
-
-        def _serve(url, dest, *, scope=None):
-            calls.append(url)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dest.with_suffix(dest.suffix + ".partial")
-            shutil.copy(mosaic, tmp)
-            tmp.replace(dest)
-            return dest
-
-        url = "https://archive.example.org/mosaics/dup.fits"
-        with mock.patch.object(remote, "_download", side_effect=_serve):
-            ds = FitsStagedCutoutIterableDataset(
-                [url, url],
-                cutouts_per_file=1,
-                cutout_size=4,
-                hdu=0,
-                staging_dir=tmp_path / "scratch",
-                cleanup=True,
-            )
-            items = list(ds)
+        ds = FitsStagedCutoutIterableDataset(
+            [url, url],
+            cutouts_per_file=1,
+            cutout_size=4,
+            hdu=0,
+            staging_dir=tmp_path / "scratch",
+            cleanup=True,
+        )
+        items = list(ds)
 
         assert len(items) == 2
         assert all(t.shape == (1, 4, 4) for t in items)
-        assert calls == [url]
+        assert len(server.gets()) == 1, server.gets()
