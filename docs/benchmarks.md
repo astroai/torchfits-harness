@@ -734,6 +734,8 @@ pixi run python benchmarks/bench_import_boundary.py --strict  # boundary + timin
 | fitsio parity | `pixi run pytest tests/test_fitsio_upstream_smoke.py -q` | Common fitsio image, header, table, compression, and checksum workflows |
 | Astropy parity | `pixi run pytest tests/test_astropy_upstream_smoke.py -q` | Common Astropy HDU, header, image, compressed-image, table, and scaled-data workflows |
 | Subject import | `pixi run test` | fitsio and astropy upstream smokes against the installed wheel |
+| Bit-exact corpus parity | `pixi run corpus-fetch && pixi run corpus-test` | Every image and table column of the real and synthetic corpus bit-identical to CFITSIO direct, fitsio and astropy ([parity](parity.md#7-bit-exact-read-parity-on-the-corpus-plan-h4)) |
+| Written files | `pixi run test`, `pixi run verify-writes` | Every torchfits-written fixture passes fitsverify with zero errors and reads back in astropy, fitsio and CFITSIO direct; `verify --strict` gives fitsverify's verdict |
 
 ## Reproducing
 
@@ -775,6 +777,9 @@ mmap-on and mmap-off peers are never cross-compared.
 | `bench_ab.py` | all | Interleaved, adaptive runs of torchfits subjects and comparators (`pixi run bench-ab`); cases in `ab_cases.py` |
 | `scripts/bench_compare.py` | all | Per-case win / tie / loss verdicts with CIs and a noise floor (`pixi run bench-compare`) |
 | `scripts/bench_gate.py` | all | PR gate: candidate vs baseline build on the `gate` suite (`pixi run bench-gate`) |
+| `scripts/scorecard.py` | all | Scorecard: per-case verdicts vs the fastest comparator, per-comparator counts, releases, deficits (`pixi run scorecard`) |
+| `comparators.py` / `cfitsio_ctypes.py` | all | Comparator registry and the CFITSIO-direct driver (`pixi run comparators`) |
+| `cookbook.py` | usability | Common tasks per library: lines of code and wall time (`pixi run cookbook`) |
 | `bench_fits_io.py` | fits | Image I/O across dtypes, sizes, compression, scaling, MEF, and cutouts |
 | `bench_fitstable_io.py` | fitstable | Table I/O across row counts, schemas, projection, row slicing, predicates, and streaming |
 | `bench_all.py` / `bench-fits` | fits | Published-results path |
