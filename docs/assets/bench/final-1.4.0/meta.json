@@ -1,0 +1,76 @@
+{
+  "run_id": "final-1.4.0",
+  "suite": "standard",
+  "settings": {
+    "suite": "standard",
+    "filter": "",
+    "subject": [
+      "candidate=installed",
+      "r1.3.3=torchfits==1.3.3"
+    ],
+    "peers": true,
+    "ci_target": 0.02,
+    "case_budget": 8.0,
+    "total_budget": 0.0,
+    "min_rounds": 8,
+    "max_rounds": 400,
+    "max_samples": 4000,
+    "batch_s": 0.01,
+    "max_batch": 200,
+    "warmup": 2,
+    "threads": 0,
+    "run_id": "final-1.4.0",
+    "output_dir": "benchmarks_results",
+    "fixtures_dir": null,
+    "subjects_dir": null
+  },
+  "subjects": {
+    "candidate": {
+      "spec": "installed",
+      "source": "this env",
+      "python": "3.13.16",
+      "executable": "/home/user/torchfits-harness/.pixi/envs/default/bin/python",
+      "platform": "Linux-6.18.44-fc-v880-x86_64-with-glibc2.39",
+      "torchfits": "1.3.3",
+      "torchfits_file": "/home/user/torchfits-harness/.pixi/envs/default/lib/python3.13/site-packages/torchfits/__init__.py",
+      "torch": "2.14.1",
+      "torch_threads": 4
+    },
+    "r1.3.3": {
+      "spec": "torchfits==1.3.3",
+      "source": "pip:torchfits==1.3.3",
+      "torch_requirement": "torch>=2.12",
+      "python": "3.13.16",
+      "executable": "/home/user/torchfits-harness/benchmarks_results/_subjects/r1.3.3-torchfits_1.3.3/bin/python",
+      "platform": "Linux-6.18.44-fc-v880-x86_64-with-glibc2.39",
+      "torchfits": "1.3.3",
+      "torchfits_file": "/home/user/torchfits-harness/benchmarks_results/_subjects/r1.3.3-torchfits_1.3.3/lib/python3.13/site-packages/torchfits/__init__.py",
+      "torch": "2.14.1",
+      "torch_threads": 4
+    }
+  },
+  "started": "2026-11-29T18:24:13+0000",
+  "comparators_unavailable": {
+    "STILTS": "not on conda-forge (checked `pixi search stilts`); the decision limits comparators to conda-forge/PyPI packages. The jar and openjdk are fetchable, so a later release can add it as an opt-in lane",
+    "nom.tam.fits": "Java, Maven-only; not on conda-forge or PyPI (outside the decision)",
+    "CCfits": "conda-forge has ccfits 2.6, but a C++ driver needs a compiler toolchain in this env and CCfits is not in the 1.4.0 decision; CFITSIO direct covers the C ceiling it would measure",
+    "EleFits": "not on conda-forge or PyPI",
+    "fitsio (Rust crate) / fitsrs": "crates.io only (needs cargo); not on conda-forge or PyPI",
+    "FITSIO.jl": "Julia package; outside the conda-forge/PyPI decision"
+  },
+  "peers": {
+    "python": "3.13.16",
+    "executable": "/home/user/torchfits-harness/.pixi/envs/default/bin/python",
+    "platform": "Linux-6.18.44-fc-v880-x86_64-with-glibc2.39",
+    "astropy": "8.0.2",
+    "cfitsio": "4.06 (libcfitsio.so.4.6.4)",
+    "fitsio": "1.4.2",
+    "fitsverify": "CFITSIO 4.06 (libcfitsio.so.4.6.4)",
+    "fpack": "1.7.0 (Dec 2013) CFITSIO version 4.060",
+    "funpack": "1.7.0 (Dec 2013) CFITSIO version 4.060",
+    "imcopy": "CFITSIO 4.06 (libcfitsio.so.4.6.4)",
+    "torch": "2.14.1",
+    "torch_threads": 4
+  },
+  "elapsed_s": 271.2
+}

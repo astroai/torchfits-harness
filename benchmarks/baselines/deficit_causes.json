@@ -1,16 +1,16 @@
 {
   "_doc": "Measured causes and accepted reasons for scorecard losses (scripts/scorecard.py). Key: case_id, or case_id:comparator for one comparator only. Measured on linux-x86_64, 4 shared cores, 2026-11-29, torchfits fix/assessment-wave @ aedfba2.",
   "cli_compress_rice": {
-    "cause": "process start-up: `import torch` costs 1.4-1.7 s on this host (python -X importtime: torch 1.04 s cumulative, torch._C 0.27 s); the RICE encode itself is ~10 ms in process. fpack is a C binary (~17 ms total)",
-    "accepted": "open: torch-free CLI paths (torchfits m6-startup, lazy torch imports) remove the import; until then use torchfits.write(compress=...) in process or fpack for one-off shell jobs"
+    "cause": "Python CLI floor: interpreter start (~12 ms) + `torchfits.cli.main` imports with every subcommand module (~80 ms) + numpy and the torchfits I/O layer (~45 ms) = ~0.13 s per process before any work; no torch import since the torch-free CLI paths (torchfits 1.4.0); the RICE encode itself is ~10 ms. fpack is a C binary (~16 ms total)",
+    "accepted": "yes for 1.4.0: a Python process cannot start in a C binary's 15 ms; per-file cost amortises with `torchfits compress -J` over many files or `torchfits.write(compress=...)` in process. 1.5: lazy subcommand imports (~-50 ms)"
   },
   "cli_decompress_rice": {
-    "cause": "process start-up: `import torch` (1.4-1.7 s here) on the decompress path; funpack is a C binary (~14 ms)",
-    "accepted": "open: same fix as cli_compress_rice (m6-startup)"
+    "cause": "Python CLI floor: interpreter start (~12 ms) + `torchfits.cli.main` imports with every subcommand module (~80 ms) + numpy and the torchfits I/O layer (~45 ms) = ~0.13 s per process before any work; no torch import since the torch-free CLI paths (torchfits 1.4.0); funpack is a C binary (~17 ms)",
+    "accepted": "yes for 1.4.0: same as cli_compress_rice"
   },
   "cli_cutout_large": {
-    "cause": "process start-up: `import torch` (1.4-1.7 s here) on the cutout path; imcopy reads the 256x256 section in ~7 ms",
-    "accepted": "open: same fix as cli_compress_rice (m6-startup)"
+    "cause": "Python CLI floor: interpreter start (~12 ms) + `torchfits.cli.main` imports with every subcommand module (~80 ms) + numpy and the torchfits I/O layer (~45 ms) = ~0.13 s per process before any work; no torch import since the torch-free CLI paths (torchfits 1.4.0); imcopy reads the 256x256 section in ~7 ms",
+    "accepted": "yes for 1.4.0: same as cli_compress_rice (in process, torchfits.read_subset beats CFITSIO direct: cutout_large_64)"
   },
   "cli_verify_mef": {
     "cause": "no torch import here: interpreter start (~20 ms) + CLI module imports (~65 ms, python -X importtime) + the --strict structural walk in Python (~35 ms) against fitsverify's C binary (~5 ms)",
