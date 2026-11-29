@@ -114,18 +114,24 @@ class TestPerformance:
         filepath = self.create_fits_file(data)
 
         try:
-            # Clear cache first
-            torchfits.clear_file_cache()
+            # Best of five (cold, warm) pairs: one sample of each is at the
+            # mercy of a busy host (a whole-suite run on shared cores failed
+            # this with a 3.5 ms miss against a 9.6 ms hit).
+            first_read_time = second_read_time = float("inf")
+            for _ in range(5):
+                torchfits.clear_file_cache()
 
-            # First read (cache miss)
-            start_time = time.time()
-            result1, _ = torchfits.read(filepath, return_header=True)
-            first_read_time = time.time() - start_time
+                # First read (cache miss)
+                start_time = time.perf_counter()
+                result1, _ = torchfits.read(filepath, return_header=True)
+                first_read_time = min(first_read_time, time.perf_counter() - start_time)
 
-            # Second read (cache hit)
-            start_time = time.time()
-            result2, _ = torchfits.read(filepath, return_header=True)
-            second_read_time = time.time() - start_time
+                # Second read (cache hit)
+                start_time = time.perf_counter()
+                result2, _ = torchfits.read(filepath, return_header=True)
+                second_read_time = min(
+                    second_read_time, time.perf_counter() - start_time
+                )
 
             # Cache hit should be faster (though not always guaranteed due to OS caching)
             # At minimum, should not be significantly slower
