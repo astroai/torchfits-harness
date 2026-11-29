@@ -30,7 +30,7 @@ dev = "pip install -e . --no-deps"
 # `pixi run subject <wheel-or-spec>`, or build ../torchfits with subject-local.
 subject = "pip install --no-deps --force-reinstall"
 subject-local = "bash scripts/subject_local.sh"
-test ="pytest tests/test_fitsio_upstream_smoke.py tests/test_astropy_upstream_smoke.py tests/test_layout.py tests/test_verify_vs_fitsverify.py -q"
+test ="pytest tests/test_fitsio_upstream_smoke.py tests/test_astropy_upstream_smoke.py tests/test_layout.py tests/test_verify_vs_fitsverify.py tests/test_bench_methodology.py -q"
 bench-cpp = "python benchmarks/bench_cpp_backend.py"
 # Real-archive corpus: the CI tier is ~8 MB, the full tier ~16 GB.
 corpus-fetch = "python scripts/fetch_corpus.py --tier ci"
@@ -76,9 +76,11 @@ bench-cfitsio-direct = "bash scripts/bench_cfitsio_direct.sh"
 bench-release-scorecard = "bash scripts/bench_release_scorecard.sh"
 bench-median-stack = "python benchmarks/bench_median_stack.py"
 bench-metadata = "python benchmarks/bench_metadata.py"
-# Interleaved, adaptive runs of torchfits subjects (separate venvs) and the
-# astropy/fitsio comparators; see docs/benchmarks.md#methodology.
+# Methodology (docs/benchmarks.md#methodology): interleaved adaptive runs and
+# per-case verdicts against a measured noise floor.
 bench-ab = "python benchmarks/bench_ab.py"
+bench-compare = "python scripts/bench_compare.py"
+bench-noise-floor = "python scripts/bench_noise_floor.py"
 
 [pypi-dependencies]
 torchfits-harness = { path = ".", editable = true }
