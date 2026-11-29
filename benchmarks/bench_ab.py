@@ -19,7 +19,10 @@ subjects and, optionally, the astropy and fitsio comparators, in one session:
 
 Output: ``<output-dir>/<run-id>/results.csv`` (one row per case and arm, the
 ``bench_all`` columns plus ``subject``, ``n_samples``, ``ci_lo_s``...),
-``samples.csv.gz`` and ``meta.json``.
+``samples.csv.gz``, ``meta.json`` and, when cases report per-call metrics
+(the remote suite: bytes over the network, requests, cache hit rate),
+``metrics.csv`` (median per case, arm and metric). An arm whose factory
+raises ``SkipArm`` is written with status ``SKIPPED`` and its reason.
 
 Examples::
 
@@ -82,6 +85,13 @@ AB_COLUMNS = [
 ]
 
 PEER_LIBRARIES = ("astropy", "fitsio")
+
+
+def peer_libraries(case: Case) -> list[str]:
+    """The comparator arms of a case: every impl except torchfits."""
+    return [lib for lib in case.impls if lib != "torchfits"]
+
+
 SUBJECTS_DIRNAME = "_subjects"
 
 
@@ -242,7 +252,9 @@ class Arm:
     samples: list[float] = field(default_factory=list)
     rounds: list[int] = field(default_factory=list)
     error: str = ""
+    skip: str = ""
     batch: int = 1
+    metrics: list[dict[str, float]] = field(default_factory=list)
 
     @property
     def label(self) -> str:
@@ -273,10 +285,13 @@ def run_case(
             op="prepare", case=case.case_id, lib=arm.library, warmup=args.warmup
         )
         if not r.get("ok"):
-            arm.error = str(r.get("error"))
+            if r.get("skip"):
+                arm.skip = str(r["skip"])
+            else:
+                arm.error = str(r.get("error"))
             continue
         arm.batch = _batch_size(float(r["est_s"]), args)
-    live = [a for a in arms if not a.error]
+    live = [a for a in arms if not a.error and not a.skip]
     # Fixed per-case base order (rotated by case index) so no arm always leads.
     k = case_index % max(1, len(live))
     base = live[k:] + live[:k]
@@ -293,6 +308,7 @@ def run_case(
                 continue
             arm.samples.extend(r["samples"])
             arm.rounds.extend([rnd] * len(r["samples"]))
+            arm.metrics.extend(r.get("metrics", []))
         live = [a for a in live if not a.error]
         base = [a for a in base if not a.error]
         for arm in live:
@@ -313,7 +329,7 @@ def run_case(
         ):
             break
     for arm in arms:
-        if not arm.error:
+        if not arm.error and not arm.skip:
             arm.worker.call(op="release", case=case.case_id, lib=arm.library)
     return rnd
 
@@ -335,6 +351,9 @@ def _row(
         "subject": arm.subject,
         "host": host,
     }
+    if arm.skip:
+        row.update(status="SKIPPED", skip_reason=arm.skip)
+        return row
     if arm.error or not arm.samples:
         row.update(status="ERROR", skip_reason=arm.error or "no samples")
         return row
@@ -351,6 +370,39 @@ def _row(
         n_rounds=n_rounds,
     )
     return row
+
+
+METRIC_COLUMNS = [
+    "case_id",
+    "subject",
+    "library",
+    "metric",
+    "median",
+    "min",
+    "max",
+    "n",
+]
+
+
+def _metric_rows(case: Case, arm: Arm) -> list[dict[str, Any]]:
+    """Median, min and max per metric over an arm's timed calls."""
+    out = []
+    keys = sorted({k for m in arm.metrics for k in m})
+    for k in keys:
+        vals = sorted(float(m[k]) for m in arm.metrics if k in m)
+        out.append(
+            {
+                "case_id": case.case_id,
+                "subject": arm.subject,
+                "library": arm.library,
+                "metric": k,
+                "median": f"{vals[len(vals) // 2]:.6g}",
+                "min": f"{vals[0]:.6g}",
+                "max": f"{vals[-1]:.6g}",
+                "n": len(vals),
+            }
+        )
+    return out
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -373,7 +425,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--peers",
         action="store_true",
-        help="Also time astropy and fitsio (one comparator worker)",
+        help=(
+            "Also time the comparators (astropy and fitsio; the remote suite's "
+            "workflows) in one comparator worker"
+        ),
     )
     p.add_argument(
         "--ci-target",
@@ -460,12 +515,12 @@ def main(argv: list[str] | None = None) -> int:
                 flush=True,
             )
         if args.peers:
-            workers[""] = Worker(
-                "peers", sys.executable, fixtures, list(PEER_LIBRARIES), log
-            )
+            peer_libs = sorted({lib for c in cases for lib in peer_libraries(c)})
+            workers[""] = Worker("peers", sys.executable, fixtures, peer_libs, log)
             meta["peers"] = workers[""].call(op="hello")["versions"]
 
         rows: list[dict[str, Any]] = []
+        metric_rows: list[dict[str, Any]] = []
         sample_path = run_dir / "samples.csv.gz"
         t_start = time.perf_counter()
         with gzip.open(sample_path, "wt", encoding="utf-8", newline="") as sfh:
@@ -474,11 +529,7 @@ def main(argv: list[str] | None = None) -> int:
             for i, case in enumerate(cases):
                 arms = [Arm(s.name, "torchfits", workers[s.name]) for s in subjects]
                 if args.peers:
-                    arms += [
-                        Arm("", lib, workers[""])
-                        for lib in PEER_LIBRARIES
-                        if lib in case.impls
-                    ]
+                    arms += [Arm("", lib, workers[""]) for lib in peer_libraries(case)]
                 budget = args.case_budget
                 if args.total_budget > 0:
                     left = args.total_budget - (time.perf_counter() - t_start)
@@ -493,7 +544,11 @@ def main(argv: list[str] | None = None) -> int:
                         sw.writerow(
                             [case.case_id, arm.subject, arm.library, r, f"{v:.9g}"]
                         )
-                    if arm.error:
+                    if arm.metrics:
+                        metric_rows += _metric_rows(case, arm)
+                    if arm.skip:
+                        parts.append(f"{arm.label}=SKIPPED")
+                    elif arm.error:
                         parts.append(f"{arm.label}=ERROR({arm.error[:60]})")
                     else:
                         med = sorted(arm.samples)[len(arm.samples) // 2]
@@ -520,12 +575,17 @@ def main(argv: list[str] | None = None) -> int:
         )
         w.writeheader()
         w.writerows(rows)
+    if metric_rows:
+        with (run_dir / "metrics.csv").open("w", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=METRIC_COLUMNS, lineterminator="\n")
+            w.writeheader()
+            w.writerows(metric_rows)
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
     print(
         f"[bench-ab] wrote {run_dir / 'results.csv'} ({meta['elapsed_s']} s)",
         flush=True,
     )
-    errors = [r for r in rows if r["status"] != "OK"]
+    errors = [r for r in rows if r["status"] == "ERROR"]
     return 1 if errors and len(errors) == len(rows) else 0
 
 

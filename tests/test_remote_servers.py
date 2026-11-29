@@ -102,7 +102,9 @@ def test_conditional_requests(server: RemoteHTTPServer) -> None:
 
 def test_directory_index_and_head_and_404(server: RemoteHTTPServer) -> None:
     with _open(server.url + "/d/") as r:
-        assert b'href="/d/a.fits"' in r.read()
+        assert b'href="a.fits"' in r.read()
+    with _open(server.url + "/d") as r:  # redirected to the slash form
+        assert r.url.endswith("/d/")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     req = urllib.request.Request(server.url + "/f.bin", method="HEAD")
     with opener.open(req, timeout=10) as r:

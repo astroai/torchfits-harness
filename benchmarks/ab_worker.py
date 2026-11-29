@@ -8,6 +8,9 @@ it over stdin/stdout with one JSON object per line:
 - ``{"op": "prepare", "case": id, "lib": name, "warmup": n}`` -> build the
   call, run ``n`` untimed warmup calls, reply with a per-call estimate
 - ``{"op": "time", "case": id, "lib": name, "n": k}`` -> ``k`` timed calls
+  (and, when the call has a ``metrics`` hook, one metrics dict per call)
+
+A factory that raises ``SkipArm`` gets ``{"ok": false, "skip": reason}``.
 - ``{"op": "quit"}``
 
 Protocol replies go to the real stdout; everything else printed during a call
@@ -39,6 +42,15 @@ def _versions(libs: list[str]) -> dict[str, Any]:
     }
     for lib in libs:
         try:
+            from benchmarks.remote.tools import tool_version
+
+            tv = tool_version(lib)
+            if tv is not None:
+                out[lib] = tv
+                continue
+        except Exception:
+            pass
+        try:
             mod = __import__(lib)
             out[lib] = getattr(mod, "__version__", "?")
             if lib == "torchfits":
@@ -67,9 +79,9 @@ def main() -> int:
 
         torch.set_num_threads(int(threads))
 
-    from benchmarks.ab_cases import CASES
+    from benchmarks.ab_cases import SkipArm, registry
 
-    by_id = {c.case_id: c for c in CASES}
+    by_id = {c.case_id: c for c in registry()}
     scratch = Path(tempfile.mkdtemp(prefix="torchfits_ab_"))
     calls: dict[tuple[str, str], Callable[[], Any]] = {}
 
@@ -91,28 +103,50 @@ def main() -> int:
                 case = by_id[req["case"]]
                 tmp = scratch / f"{req['case']}_{req['lib']}"
                 tmp.mkdir(parents=True, exist_ok=True)
-                fn = case.impls[req["lib"]](fixtures, tmp)
+                try:
+                    fn = case.impls[req["lib"]](fixtures, tmp)
+                except SkipArm as exc:
+                    reply({"ok": False, "skip": str(exc)})
+                    continue
                 calls[key] = fn
-                t0 = time.perf_counter()
+                before = getattr(fn, "before", None)
                 n = max(1, int(req.get("warmup", 1)))
+                spent = 0.0
                 for _ in range(n):
+                    if before is not None:
+                        before()
+                    t0 = time.perf_counter()
                     fn()
-                reply({"ok": True, "est_s": (time.perf_counter() - t0) / n})
+                    spent += time.perf_counter() - t0
+                reply({"ok": True, "est_s": spent / n})
             elif op == "time":
                 fn = calls[(req["case"], req["lib"])]
+                before = getattr(fn, "before", None)
+                probe = getattr(fn, "metrics", None)
                 samples: list[float] = []
+                metrics: list[dict[str, float]] = []
                 gc.collect()
                 gc.disable()
                 try:
                     for _ in range(max(1, int(req["n"]))):
+                        if before is not None:
+                            before()
                         t0 = time.perf_counter()
                         fn()
                         samples.append(time.perf_counter() - t0)
+                        if probe is not None:
+                            metrics.append(probe())
                 finally:
                     gc.enable()
-                reply({"ok": True, "samples": samples})
+                out: dict[str, Any] = {"ok": True, "samples": samples}
+                if metrics:
+                    out["metrics"] = metrics
+                reply(out)
             elif op == "release":
-                calls.pop((req["case"], req["lib"]), None)
+                fn = calls.pop((req["case"], req["lib"]), None)
+                close = getattr(fn, "close", None)
+                if close is not None:
+                    close()
                 gc.collect()
                 reply({"ok": True})
             elif op == "quit":

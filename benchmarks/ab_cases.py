@@ -15,6 +15,19 @@ Suites:
   read small/large/scaled/MEF, cutout, compressed read and write, table read,
   projection, row window and ``where=``, header, dataset loader).
 - ``standard``: ``gate`` plus wider dtype, size and table variants.
+- ``remote``: the remote lane (``benchmarks/remote/cases.py``): HTTP and
+  S3-compatible sources served by ``benchmarks.remote.servers``; its cases
+  live in their own registry (their arms are remote workflows, not
+  astropy/fitsio) and are merged in by :func:`registry`.
+
+A factory may raise :class:`SkipArm` when its arm cannot run here (a missing
+comparator tool, or a torchfits API the subject does not have yet); the arm
+is reported ``SKIPPED`` with the reason. The returned call may carry two
+untimed hooks: ``call.before()`` runs before every timed call (e.g. empty a
+cache for a cold-cache case) and ``call.metrics()`` after it, returning a
+dict of numbers for that call (bytes over the network, requests, cache hit
+rate...), which ``bench_ab`` writes to ``metrics.csv``; ``call.close()``, when
+present, runs once when the case is done.
 """
 
 from __future__ import annotations
@@ -26,6 +39,10 @@ from typing import Any, Callable
 import numpy as np
 
 Factory = Callable[[Path, Path], Callable[[], Any]]
+
+
+class SkipArm(Exception):
+    """Raised by a factory whose arm cannot run here; the arm is SKIPPED."""
 
 
 @dataclass(frozen=True)
@@ -716,15 +733,22 @@ CASES: list[Case] = [
 ]
 
 
+def registry() -> list[Case]:
+    """Every case: the local matrix (``CASES``) plus the remote lane."""
+    from benchmarks.remote.cases import REMOTE_CASES
+
+    return CASES + REMOTE_CASES
+
+
 def suite_cases(suite: str, case_filter: str = "") -> list[Case]:
     import re
 
     rx = re.compile(case_filter) if case_filter else None
-    out = [c for c in CASES if suite in c.suites]
+    out = [c for c in registry() if suite in c.suites]
     if rx is not None:
         out = [c for c in out if rx.search(c.case_id)]
     return out
 
 
 def suite_names() -> list[str]:
-    return sorted({s for c in CASES for s in c.suites})
+    return sorted({s for c in registry() for s in c.suites})

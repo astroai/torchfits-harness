@@ -24,6 +24,7 @@ below ``--min-effect``):
 - loss: ratio > 1 + floor and the CI lies above 1
 - win:  ratio < 1 / (1 + floor) and the CI lies below 1
 - tie:  everything else (inside the noise, or not significant)
+- skipped: the candidate arm was SKIPPED (an API or tool it does not have)
 
 ``--write-noise-floor FILE`` records |effect| per case from a same-build
 comparison into FILE (merged by max with what is there). ``--fail-on-loss``
@@ -192,7 +193,12 @@ def compare(
         b_ok = brow is not None and str(brow.get("status", "OK")) == "OK"
         c_ok = crow is not None and str(crow.get("status", "OK")) == "OK"
         if not b_ok or not c_ok:
-            if b_ok and crow is not None:
+            if crow is not None and str(crow.get("status", "")) == "SKIPPED":
+                # The candidate cannot run this case here (a missing API or
+                # tool): not a regression, reported with its reason.
+                rec["verdict"] = "skipped"
+                rec["note"] = str(crow.get("skip_reason", ""))[:120]
+            elif b_ok and crow is not None:
                 rec["verdict"] = "error"
                 rec["note"] = str(crow.get("skip_reason", ""))[:80]
             elif brow is not None and crow is not None:
@@ -296,7 +302,9 @@ def render(
         f"{len(scored)} cases, geomean {geomean(scored['ratio']):.3f}; "
         f"win {vc.get('win', 0)}, tie {vc.get('tie', 0)}, "
         f"loss {vc.get('loss', 0)}, error {vc.get('error', 0)}, "
-        f"missing {vc.get('missing', 0)}."
+        f"missing {vc.get('missing', 0)}"
+        + (f", skipped {vc['skipped']}" if vc.get("skipped", 0) else "")
+        + "."
     )
     out.append(f"Noise floor: {floor_desc}.")
     out.append("")
@@ -334,7 +342,7 @@ def render(
     if show and len(ties):
         out += [f"### Ties ({len(ties)}, slowest {min(show, len(ties))})", ""]
         out += [detail(ties.head(show)), ""]
-    bad = df[df["verdict"].isin(["error", "missing"])]
+    bad = df[df["verdict"].isin(["error", "missing", "skipped"])]
     if len(bad):
         out += [f"### Not compared ({len(bad)})", ""]
         out.append(

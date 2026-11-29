@@ -278,10 +278,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _index(self, d: Path, upath: str, head: bool) -> None:
-        base = upath if upath.endswith("/") else upath + "/"
-        items = sorted(d.iterdir())
+        if not upath.endswith("/"):
+            # As Apache/nginx do, so relative links resolve inside the directory.
+            return self._finish_empty(301, self.command, upath, Location=upath + "/")
+        items = sorted(p for p in d.iterdir() if not p.name.startswith("."))
         links = "".join(
-            f'<a href="{html.escape(base + p.name + ("/" if p.is_dir() else ""))}">'
+            f'<a href="{urllib.parse.quote(p.name) + ("/" if p.is_dir() else "")}">'
             f"{html.escape(p.name)}</a>\n"
             for p in items
         )
