@@ -526,7 +526,15 @@ def _loader(fixture: str, batch_size: int = 16) -> dict[str, Factory]:
         from torch.utils.data import DataLoader
         from torchfits.data import FitsImageDataset
 
-        ds = FitsImageDataset(_paths(d), hdu=0)
+        import inspect
+
+        kw: dict[str, Any] = {}
+        # The peer datasets return the image alone; torchfits' historical
+        # items are (image, label 0) unless return_label=False (when the
+        # subject has it), as in benchmarks/remote/tf_adapter.py.
+        if "return_label" in inspect.signature(FitsImageDataset).parameters:
+            kw["return_label"] = False
+        ds = FitsImageDataset(_paths(d), hdu=0, **kw)
         return _epoch(DataLoader(ds, batch_size=batch_size, num_workers=0))
 
     def _peer(read: Callable[[str], np.ndarray]) -> Factory:
