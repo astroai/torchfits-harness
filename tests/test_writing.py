@@ -8,7 +8,6 @@ import torch
 from astropy.io import fits
 
 import torchfits
-from torchfits._io_engine.write_api import _write_header_cards_if_supported
 
 
 def test_writing(tmp_path):
@@ -60,15 +59,32 @@ def test_writing(tmp_path):
 
 
 def test_header_card_write_failure_is_not_silent(monkeypatch, tmp_path):
+    """A failing native header-card write fails the public write.
+
+    A tile-compressed write replays the ``header=`` cards through the native
+    card writer after the pixels (``torchfits._C.write_hdu_header_cards``).
+    When that fails the write raises and, being atomic, leaves the existing
+    file as it was. (Pinned through the private
+    ``_write_header_cards_if_supported`` helper before torchfits 1.4.0 moved
+    it.)
+    """
     path = tmp_path / "header_failure.fits"
     torchfits.write(str(path), torch.zeros((2, 2)), overwrite=True)
+    before = path.read_bytes()
 
     def fail(*_args, **_kwargs):
         raise RuntimeError("header write failed")
 
     monkeypatch.setattr(torchfits._C, "write_hdu_header_cards", fail)
     with pytest.raises(RuntimeError, match="header write failed"):
-        _write_header_cards_if_supported(str(path), 0, {"OBJECT": "M31"})
+        torchfits.write(
+            str(path),
+            torch.ones((2, 2)),
+            header={"OBJECT": "M31"},
+            compress="RICE_1",
+            overwrite=True,
+        )
+    assert path.read_bytes() == before
 
 
 def test_native_hdu_tensor_failure_is_not_replaced_by_empty_image(tmp_path):
