@@ -5,7 +5,9 @@ operation (``fetch`` into the cache, or ``read`` to a tensor), then repeats
 it once the way a user would retry, and checks the invariant RC-7 asks for:
 never a corrupt or partial cache entry — every attempt either returns the
 exact bytes/values or raises a typed error, and any file at its final cache
-path is byte-identical to the source.
+path is byte-identical to the source -- or, for torchfits' byte-range cache
+of partial reads (a sparse file plus an index of the ranges it holds),
+every range the index claims is.
 
 ``run_matrix`` returns one row per scenario and operation; ``bench-remote
 --faults`` prints it, and ``tests/test_remote_lane.py`` asserts the
@@ -15,7 +17,9 @@ invariant.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import re
 import shutil
 import time
 from dataclasses import dataclass
@@ -95,16 +99,83 @@ def _attempt(op: str, url: str, cache: Path, src: Path) -> tuple[str, str]:
         return "error", f"{type(exc).__module__}.{type(exc).__name__}: {str(exc)[:90]}"
 
 
+# torchfits' byte-range cache (partial remote reads, RC-5) keeps one sparse
+# data file per remote file and version, ``<digest>-<version>[-<nonce>].fits``,
+# plus an index ``<digest>.json`` listing the byte ranges it holds. The data
+# file is *meant* to differ from the source outside those ranges (holes).
+_RANGE_DATA = re.compile(r"^[0-9a-f]{32}-[0-9a-f]{12}(-[0-9a-f]{16})?\.fits$")
+
+
+def _range_index(path: Path) -> dict[str, Any] | None:
+    """The parsed range-cache index at *path*, or None if it is not one."""
+    if not re.fullmatch(r"[0-9a-f]{32}\.json", path.name):
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or not isinstance(raw.get("data"), str):
+        return None
+    if not isinstance(raw.get("ranges"), list):
+        return None
+    return raw
+
+
+def _bad_range_entry(index: Path, raw: dict[str, Any], src: bytes) -> str | None:
+    """Why the range-cache entry *index* describes is corrupt, or None.
+
+    Valid: the index's size is the source's and every range it claims holds
+    exactly the source's bytes. The rest of the sparse file (holes, bytes
+    nothing claims) is never read, so it does not count.
+    """
+    data = index.parent / raw["data"]
+    if not data.is_file():
+        return None  # an index without its file is a miss, not an entry
+    if raw.get("size") != len(src):
+        return f"{data.name} (index size {raw.get('size')} != {len(src)})"
+    if data.stat().st_size != len(src):
+        return f"{data.name} (file size {data.stat().st_size} != {len(src)})"
+    with data.open("rb") as fh:
+        for item in raw["ranges"]:
+            start, end = int(item[0]), int(item[1])
+            if not 0 <= start < end <= len(src):
+                return f"{data.name} (claims [{start}, {end}) outside the file)"
+            fh.seek(start)
+            if fh.read(end - start) != src[start:end]:
+                return f"{data.name} (bytes [{start}, {end}) differ from the source)"
+    return None
+
+
 def _corrupt_entries(cache: Path, src: Path) -> list[str]:
-    """Files in the cache that look final (not .partial/.lock/.meta) but differ."""
-    bad = []
-    want = _sha(src)
+    """Cache entries that would serve bytes differing from the source.
+
+    Whole-file entries (anything that looks final: not .partial/.lock/.meta/
+    .tmp) must equal the source byte for byte. A byte-range cache entry is a
+    sparse data file plus its JSON index: it is corrupt only when a range
+    the index claims differs from the source (see :func:`_bad_range_entry`).
+    """
+    bad: list[str] = []
     if not cache.exists():
         return bad
+    body = src.read_bytes()
+    want = hashlib.sha256(body).hexdigest()
+    sparse: set[Path] = set()
+    for p in cache.rglob("*.json"):
+        raw = _range_index(p) if p.is_file() else None
+        if raw is None:
+            continue
+        sparse.add(p.parent / raw["data"])
+        why = _bad_range_entry(p, raw, body)
+        if why is not None:
+            bad.append(why)
     for p in cache.rglob("*"):
         if not p.is_file() or p.name.startswith("."):
             continue
         if any(s in p.name for s in (".partial", ".lock", ".meta", ".tmp")):
+            continue
+        if p in sparse or _RANGE_DATA.match(p.name):
+            # A range-cache data file: checked through its index above; one
+            # no index names is unreferenced bytes no reader ever trusts.
             continue
         if p.suffix in (".fits", ".fz", ".gz") and _sha(p) != want:
             bad.append(p.name)

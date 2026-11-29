@@ -87,3 +87,57 @@ def test_fault_matrix_never_leaves_a_corrupt_cache_entry(tmp_path: Path) -> None
         srv.stop()
     bad = [r for r in rows if not r["invariant_ok"]]
     assert not bad, bad
+
+
+@pytest.mark.independent
+def test_corrupt_entry_check_understands_the_range_cache(tmp_path: Path) -> None:
+    """A sparse range-cache data file whose index claims only correct bytes
+    is a valid entry; one claiming a range with wrong bytes is corrupt."""
+    import json
+
+    from benchmarks.remote.faults import _corrupt_entries
+
+    src = tmp_path / "src.fits"
+    body = bytes(range(256)) * 4096  # 1 MiB
+    src.write_bytes(body)
+    cache = tmp_path / "cache"
+    ranges = cache / "ranges"
+    ranges.mkdir(parents=True)
+    digest = "0123456789abcdef" * 2
+    data = ranges / f"{digest}-a1b2c3d4e5f6-0011223344556677.fits"
+    claimed = [[0, 65536], [500_000, 600_000]]
+    with data.open("wb") as fh:
+        fh.truncate(len(body))  # sparse: holes read as zeros
+        for start, end in claimed:
+            fh.seek(start)
+            fh.write(body[start:end])
+    index = ranges / f"{digest}.json"
+    index.write_text(
+        json.dumps(
+            {"version": 1, "size": len(body), "data": data.name, "ranges": claimed}
+        )
+    )
+    # A whole-file entry of the remote cache, correct.
+    (cache / ("f" * 32 + ".fits")).write_bytes(body)
+    assert _corrupt_entries(cache, src) == []
+
+    # A hole the index does not claim may hold anything.
+    with data.open("r+b") as fh:
+        fh.seek(300_000)
+        fh.write(b"junk")
+    assert _corrupt_entries(cache, src) == []
+
+    # A claimed range whose bytes differ is corrupt.
+    with data.open("r+b") as fh:
+        fh.seek(550_000)
+        fh.write(b"junk")
+    assert [data.name in b for b in _corrupt_entries(cache, src)] == [True]
+
+    # So is an index claiming bytes of a file of another size.
+    data.write_bytes(body[:1000])
+    assert len(_corrupt_entries(cache, src)) == 1
+
+    # And a wrong whole-file entry, as before.
+    data.unlink()
+    (cache / ("e" * 32 + ".fits")).write_bytes(body[:-1] + b"x")
+    assert _corrupt_entries(cache, src) == ["e" * 32 + ".fits"]
