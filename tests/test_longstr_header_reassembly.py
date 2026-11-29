@@ -16,6 +16,7 @@ import torch
 from astropy.io import fits
 
 import torchfits
+from torchfits_harness import subject_at_least
 
 
 def _write_header(path, pairs) -> str:
@@ -141,7 +142,12 @@ def test_fromfile_direct_joins_longstr_chain(tmp_path):
 
 def test_fromfile_direct_joins_chain_with_per_card_comments(tmp_path):
     """Quoted-comment edge case: comments on every chain card must not hide
-    the '&' markers; the joined value keeps the first card's comment."""
+    the '&' markers.
+
+    The joined value's comment: torchfits 1.3 kept the first card's only;
+    1.4.0 reads the CONTINUE cards' comments back too (release notes, "FITS
+    format completeness"), joined as astropy joins them.
+    """
     expected = (
         "This is a long string that needs the continuation of the string.final part."
     )
@@ -154,7 +160,12 @@ def test_fromfile_direct_joins_chain_with_per_card_comments(tmp_path):
 
     header = _fromfile_header(path)
     assert header["LONGSTR"] == expected
-    assert header.card("LONGSTR").comment == "first"
+    if subject_at_least("1.4.0"):
+        with fits.open(path) as hdul:
+            assert hdul[0].header.comments["LONGSTR"] == "first second third"
+        assert header.card("LONGSTR").comment == "first second third"
+    else:
+        assert header.card("LONGSTR").comment == "first"
     assert all(card.key != "CONTINUE" for card in header.cards)
     assert torchfits.read_header(path, hdu=0)["LONGSTR"] == expected
     assert torchfits.open(path)[0].header["LONGSTR"] == expected

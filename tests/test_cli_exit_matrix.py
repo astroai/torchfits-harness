@@ -26,6 +26,7 @@ import torch
 
 import torchfits
 from torchfits.cli.main import main
+from torchfits_harness import subject_at_least
 
 _COMMANDS = (
     "info",
@@ -44,12 +45,18 @@ _COMMANDS = (
     "probe",
     "setkey",
 )
+# torchfits 1.4.0 added ``torchfits cache`` (release notes, "Remote sources,
+# staging and a managed cache").
+if subject_at_least("1.4.0"):
+    _COMMANDS += ("cache",)
 
 # ``set_defaults(func=...)`` targets to monkeypatch for the internal-error and
 # interrupt rows (one entry point per subcommand).
 _RUN_ATTR = {
     "compress": ("torchfits.cli.cmds_compress", "run_compress"),
     "decompress": ("torchfits.cli.cmds_compress", "run_decompress"),
+    # The ok row runs ``cache ls``; each cache action has its own target.
+    "cache": ("torchfits.cli.cmds_cache", "run_ls"),
 }
 
 
@@ -111,7 +118,7 @@ def cases(matrix_env):
     missing = matrix_env["missing"]
     missing2 = matrix_env["missing2"]
     root = Path(matrix_env["root"])
-    return {
+    rows = {
         "info": (
             ["info", img],
             ["info", "-e", "notanint", img],
@@ -203,7 +210,14 @@ def cases(matrix_env):
             ["setkey", str(root / "setkey_target.fits")],
             ["setkey", missing, "-k", "FOO", "--value", "1"],
         ),
+        # --dir / --to keep every row off the user's real cache.
+        "cache": (
+            ["cache", "ls", "--dir", str(root / "cache_dir")],
+            ["cache", "ls", "--layout", "bogus", "--dir", str(root / "cache_dir")],
+            ["cache", "stage", missing, "--to", str(root / "stage_dir"), "-q"],
+        ),
     }
+    return {cmd: rows[cmd] for cmd in _COMMANDS}
 
 
 @pytest.fixture(autouse=True)

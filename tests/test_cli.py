@@ -11,6 +11,7 @@ import pytest
 import torch
 
 import torchfits
+from torchfits_harness import subject_at_least
 
 
 def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -108,8 +109,14 @@ def test_compress_jobs_help_and_multi_out_dir(image_fits, tmp_path):
         "1",
     )
     assert result.returncode == 0, result.stderr
-    assert (out_dir / image_fits.name).is_file()
-    assert (out_dir / other.name).is_file()
+    assert (out_dir / _fz_name(image_fits.name)).is_file()
+    assert (out_dir / _fz_name(other.name)).is_file()
+
+
+def _fz_name(name: str) -> str:
+    """``compress --out-dir`` output name: ``NAME.fz`` like fpack since
+    torchfits 1.4.0 (release notes, "Behaviour changes"); 1.3 kept NAME."""
+    return f"{name}.fz" if subject_at_least("1.4.0") else name
 
 
 def test_compress_split_hdu_mef(tmp_path):
@@ -1177,7 +1184,7 @@ def test_cli_compress_out_dir_strips_cfitsio_section(tmp_path) -> None:
     )
     assert proc.returncode == 0, proc.stderr
     names = sorted(p.name for p in out_dir.iterdir())
-    assert names == ["img.fits"]
+    assert names == [_fz_name("img.fits")]
 
 
 def test_emit_records_nulls_nonfinite_values():
