@@ -14,6 +14,18 @@
       "kind": "class"
     },
     {
+      "path": "torchfits.ColumnExistsError.for_names",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.FITSFormatError",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.FITSFormatError.for_path",
+      "kind": "method"
+    },
+    {
       "path": "torchfits.HDUList",
       "kind": "class"
     },
@@ -47,6 +59,14 @@
     },
     {
       "path": "torchfits.HDUNotFoundError.for_request",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.HDUTypeError",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.HDUTypeError.for_hdu",
       "kind": "method"
     },
     {
@@ -116,6 +136,18 @@
     {
       "path": "torchfits.Header.update",
       "kind": "method"
+    },
+    {
+      "path": "torchfits.KeywordNotFoundError",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.KeywordNotFoundError.for_keys",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.Progress",
+      "kind": "class"
     },
     {
       "path": "torchfits.TableHDU",
@@ -358,7 +390,27 @@
       "kind": "method"
     },
     {
+      "path": "torchfits.TruncatedFITSError",
+      "kind": "class"
+    },
+    {
       "path": "torchfits.UnknownColumnError",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.UnknownColumnError.for_names",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.cache.CacheFullError",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.cache.IntegrityError",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.cache.OfflineError",
       "kind": "class"
     },
     {
@@ -374,12 +426,24 @@
       "kind": "function"
     },
     {
+      "path": "torchfits.cache.set_cache_policy",
+      "kind": "function"
+    },
+    {
       "path": "torchfits.clear_all_caches",
       "kind": "function"
     },
     {
       "path": "torchfits.clear_file_cache",
       "kind": "function"
+    },
+    {
+      "path": "torchfits.data.Band",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.data.Band.planes",
+      "kind": "method"
     },
     {
       "path": "torchfits.data.BandInfo",
@@ -396,6 +460,14 @@
     {
       "path": "torchfits.data.CutoutSpec",
       "kind": "attribute"
+    },
+    {
+      "path": "torchfits.data.DevicePrefetcher",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.data.Ext",
+      "kind": "class"
     },
     {
       "path": "torchfits.data.FitsCubeDataset",
@@ -426,6 +498,14 @@
       "kind": "class"
     },
     {
+      "path": "torchfits.data.FitsMultiBandDataset",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.data.FitsMultiBandDataset.band_names",
+      "kind": "property"
+    },
+    {
       "path": "torchfits.data.FitsSpectrumDataset",
       "kind": "class"
     },
@@ -452,6 +532,14 @@
     {
       "path": "torchfits.data.FitsTensorIterableDataset",
       "kind": "class"
+    },
+    {
+      "path": "torchfits.data.ShapeBucketBatchSampler",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.data.ShapeBucketBatchSampler.set_epoch",
+      "kind": "method"
     },
     {
       "path": "torchfits.data.discover_bands",
@@ -492,6 +580,34 @@
     {
       "path": "torchfits.hdu.DataView.shape",
       "kind": "property"
+    },
+    {
+      "path": "torchfits.hdu.GroupsHDU",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.hdu.GroupsHDU.data",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.hdu.GroupsHDU.dtype_str",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.hdu.GroupsHDU.geometry",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.hdu.GroupsHDU.shape",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.hdu.GroupsHDU.shape_str",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.hdu.GroupsHDU.to_tensor",
+      "kind": "method"
     },
     {
       "path": "torchfits.hdu.HDUList",
@@ -587,6 +703,22 @@
     },
     {
       "path": "torchfits.hdu.Header.update",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.hdu.RandomGroups",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.hdu.RandomGroups.par",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.hdu.RandomGroups.params",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.hdu.RandomGroups.to",
       "kind": "method"
     },
     {
@@ -830,6 +962,54 @@
       "kind": "method"
     },
     {
+      "path": "torchfits.image.ImageWriter",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.image.ImageWriter.abort",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.image.ImageWriter.close",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.image.ImageWriter.closed",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.image.ImageWriter.compressed",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.image.ImageWriter.dtype",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.image.ImageWriter.path",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.image.ImageWriter.rows_written",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.image.ImageWriter.shape",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.image.ImageWriter.tile_rows",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.image.ImageWriter.write",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.image.writer",
+      "kind": "function"
+    },
+    {
       "path": "torchfits.insert_hdu",
       "kind": "function"
     },
@@ -907,6 +1087,10 @@
     },
     {
       "path": "torchfits.replace_hdu",
+      "kind": "function"
+    },
+    {
+      "path": "torchfits.stage",
       "kind": "function"
     },
     {
@@ -1270,6 +1454,18 @@
       "kind": "method"
     },
     {
+      "path": "torchfits.transforms.IvarNoise",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.transforms.IvarNoise.forward",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.transforms.IvarNoise.inverse",
+      "kind": "method"
+    },
+    {
       "path": "torchfits.transforms.LogStretch",
       "kind": "class"
     },
@@ -1327,6 +1523,54 @@
     },
     {
       "path": "torchfits.transforms.PercentileClipNormalize.inverse",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.transforms.RandomCrop",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.transforms.RandomCrop.forward",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.transforms.RandomCrop.inverse",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.transforms.RandomCutout",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.transforms.RandomCutout.forward",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.transforms.RandomCutout.inverse",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.transforms.RandomDihedral",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.transforms.RandomFlip",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.transforms.RandomRot90",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.transforms.Rebin",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.transforms.Rebin.forward",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.transforms.Rebin.inverse",
       "kind": "method"
     },
     {
@@ -1458,6 +1702,10 @@
       "kind": "function"
     },
     {
+      "path": "torchfits.update_header",
+      "kind": "function"
+    },
+    {
       "path": "torchfits.verify_checksums",
       "kind": "function"
     },
@@ -1491,6 +1739,10 @@
     },
     {
       "path": "torchfits.write_checksums",
+      "kind": "function"
+    },
+    {
+      "path": "torchfits.write_subset",
       "kind": "function"
     },
     {

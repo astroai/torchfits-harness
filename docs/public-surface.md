@@ -7,19 +7,25 @@ installed wheel or a symbol appears in no test.
 
 | Namespace | Exercised | Total |
 |---|---:|---:|
-| `torchfits` | 41 | 41 |
+| `torchfits` | 49 | 49 |
 | `torchfits.Card` | 1 | 1 |
+| `torchfits.ColumnExistsError` | 1 | 1 |
+| `torchfits.FITSFormatError` | 1 | 1 |
 | `torchfits.HDUList` | 6 | 6 |
 | `torchfits.HDUNotFoundError` | 1 | 1 |
+| `torchfits.HDUTypeError` | 1 | 1 |
 | `torchfits.Header` | 16 | 16 |
+| `torchfits.KeywordNotFoundError` | 1 | 1 |
 | `torchfits.TableHDU` | 23 | 23 |
 | `torchfits.TableHDURef` | 27 | 27 |
 | `torchfits.TensorHDU` | 7 | 7 |
-| `torchfits.cache` | 3 | 3 |
-| `torchfits.data` | 21 | 21 |
-| `torchfits.hdu` | 89 | 89 |
+| `torchfits.UnknownColumnError` | 1 | 1 |
+| `torchfits.cache` | 7 | 7 |
+| `torchfits.data` | 29 | 29 |
+| `torchfits.hdu` | 100 | 100 |
+| `torchfits.image` | 12 | 12 |
 | `torchfits.table` | 33 | 33 |
-| `torchfits.transforms` | 100 | 100 |
+| `torchfits.transforms` | 115 | 115 |
 | `torchfits.where` | 6 | 6 |
 
-**Total: 374 symbols, 0 unexercised.**
+**Total: 437 symbols, 0 unexercised.**
