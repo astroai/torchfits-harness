@@ -138,6 +138,10 @@
       "kind": "method"
     },
     {
+      "path": "torchfits.HttpBlockedError",
+      "kind": "class"
+    },
+    {
       "path": "torchfits.KeywordNotFoundError",
       "kind": "class"
     },
@@ -147,6 +151,14 @@
     },
     {
       "path": "torchfits.Progress",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.QuantizeError",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.SourceAuthError",
       "kind": "class"
     },
     {
@@ -388,6 +400,14 @@
     {
       "path": "torchfits.TensorHDU.to_tensor",
       "kind": "method"
+    },
+    {
+      "path": "torchfits.TorchFitsError",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.TransientFetchError",
+      "kind": "class"
     },
     {
       "path": "torchfits.TruncatedFITSError",
@@ -1098,6 +1118,10 @@
       "kind": "class"
     },
     {
+      "path": "torchfits.table.GroupMember",
+      "kind": "class"
+    },
+    {
       "path": "torchfits.table.TABLE_BACKENDS",
       "kind": "attribute"
     },
@@ -1123,6 +1147,10 @@
     },
     {
       "path": "torchfits.table.duckdb_query",
+      "kind": "function"
+    },
+    {
+      "path": "torchfits.table.group_members",
       "kind": "function"
     },
     {

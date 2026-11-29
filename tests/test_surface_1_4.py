@@ -435,3 +435,51 @@ def test_ivar_noise_follows_the_inverse_variance() -> None:
     assert 0.08 < float(noisy.std()) < 0.12  # sigma = 1 / sqrt(100)
     # propagate_ivar: the variance doubled.
     torch.testing.assert_close(out["ivar"][..., 32:], torch.full_like(noisy, 50.0))
+
+
+# --------------------------------------------------------------------------
+# Common error base, remote errors and grouping tables
+# --------------------------------------------------------------------------
+
+
+def test_every_torchfits_error_is_a_torchfits_error(tmp_path) -> None:
+    for cls in (
+        torchfits.FITSFormatError,
+        torchfits.HDUNotFoundError,
+        torchfits.UnknownColumnError,
+        torchfits.TransientFetchError,
+        torchfits.SourceAuthError,
+    ):
+        assert issubclass(cls, torchfits.TorchFitsError)
+    assert issubclass(torchfits.TransientFetchError, OSError)
+    assert issubclass(torchfits.SourceAuthError, PermissionError)
+    path = tmp_path / "notes.fits"
+    path.write_text("this is not FITS\n" * 200)
+    with pytest.raises(torchfits.TorchFitsError):
+        torchfits.read(str(path))
+
+
+def test_group_members_resolves_a_grouping_table(tmp_path) -> None:
+    target = tmp_path / "member.fits"
+    fits.HDUList(
+        [fits.PrimaryHDU(), fits.ImageHDU(np.zeros((2, 2), np.float32), name="SCI")]
+    ).writeto(str(target))
+    grouping = fits.BinTableHDU.from_columns(
+        [
+            fits.Column("MEMBER_XTENSION", "8A", array=["IMAGE"]),
+            fits.Column("MEMBER_NAME", "8A", array=["SCI"]),
+            fits.Column("MEMBER_VERSION", "J", array=[1]),
+            fits.Column("MEMBER_POSITION", "J", array=[2]),
+            fits.Column("MEMBER_LOCATION", "64A", array=["member.fits"]),
+            fits.Column("MEMBER_URI_TYPE", "3A", array=["URL"]),
+        ],
+        name="GROUPING",
+    )
+    gpath = tmp_path / "group.fits"
+    fits.HDUList([fits.PrimaryHDU(), grouping]).writeto(str(gpath))
+    members = torchfits.table.group_members(str(gpath))
+    assert len(members) == 1
+    member = members[0]
+    assert isinstance(member, torchfits.table.GroupMember)
+    assert os.path.samefile(member.path, target)
+    assert member.hdu in (1, "SCI")
