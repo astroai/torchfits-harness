@@ -43,7 +43,8 @@ HDUTYPE = {
     "PrimaryHDU": "IMAGE",
     "ImageHDU": "IMAGE",
     "CompImageHDU": "IMAGE",
-    "GroupsHDU": "IMAGE",
+    # torchfits names random-groups HDUs (torchfits.read returns RandomGroups).
+    "GroupsHDU": "RANDOM_GROUPS",
     "BinTableHDU": "BINARY_TABLE",
     "TableHDU": "ASCII_TABLE",
 }
@@ -156,6 +157,9 @@ def test_image_payload_matches_astropy(path: Path) -> None:
             (index, np.asarray(hdu.data))
             for index, hdu in enumerate(hdul)
             if isinstance(hdu, (fits.PrimaryHDU, fits.ImageHDU))
+            # Random groups are not an image: test_corpus_bitexact.py
+            # compares their data and parameters.
+            and not isinstance(hdu, fits.GroupsHDU)
             and getattr(hdu, "data", None) is not None
             and np.asarray(hdu.data).size > 0
         ]
