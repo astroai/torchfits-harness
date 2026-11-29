@@ -87,6 +87,8 @@ bench-gate = "python scripts/bench_gate.py"
 # full profile (`pixi run scorecard --profile full --release torchfits==X`)
 # is the one to publish, on a quiet host.
 scorecard = "python scripts/scorecard.py"
+# Usability cookbook (docs/cookbook.md): lines of code and wall time per task.
+cookbook = "python -m benchmarks.cookbook"
 # Comparators (docs/benchmarks.md#comparators): available, missing, unavailable.
 comparators = "python -m benchmarks.comparators"
 

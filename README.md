@@ -41,6 +41,7 @@ behaviour.
 |---|---|
 | [Benchmarks](docs/benchmarks.md) | Methodology and published results |
 | [Parity](docs/parity.md) | Behavior compared with astropy and fitsio |
+| [Cookbook](docs/cookbook.md) | Common tasks in torchfits, astropy, fitsio and the CLI tools: lines and time (`pixi run cookbook`) |
 | [Tour](docs/tour.md) | A tested walkthrough of the CLI and API on a real archive file |
 | [Coverage](docs/coverage.md) | Public-surface, Python and C/C++ coverage lanes |
 | [API overhead](docs/api-overhead.md) | Measured per-call costs and a proposal |
