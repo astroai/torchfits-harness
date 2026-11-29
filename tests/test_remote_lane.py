@@ -70,8 +70,42 @@ def test_unset_environment_skips_with_a_reason(tmp_path: Path, monkeypatch) -> N
         case.impls["fsspec"](tmp_path, tmp_path)
 
 
-def test_fault_matrix_never_leaves_a_corrupt_cache_entry(tmp_path: Path) -> None:
-    pytest.importorskip("torchfits")
+@pytest.fixture
+def restore_subject_state():
+    """Undo what the remote lane's torchfits adapter does to this process.
+
+    ``run_matrix`` drives torchfits in process: ``tf_adapter`` points the
+    cache variables at the test's directory and lets the SSRF guard accept
+    loopback, for the life of the process. Left in place they leaked into
+    every later test (test_security's loopback refusals passed the guard
+    and hit the network).
+    """
+    import os
+
+    torchfits = pytest.importorskip("torchfits")
+    from torchfits import http_util
+
+    from benchmarks.remote import tf_adapter
+
+    saved_env = dict(os.environ)
+    saved = {
+        name: getattr(http_util, name)
+        for name in ("_resolve_public_addrs", "is_internal_url")
+        if hasattr(http_util, name)
+    }
+    try:
+        yield torchfits
+    finally:
+        os.environ.clear()
+        os.environ.update(saved_env)
+        for name, value in saved.items():
+            setattr(http_util, name, value)
+        tf_adapter._PATCHED = False
+
+
+def test_fault_matrix_never_leaves_a_corrupt_cache_entry(
+    tmp_path: Path, restore_subject_state
+) -> None:
     from benchmarks.remote import datasets
     from benchmarks.remote.faults import run_matrix
     from benchmarks.remote.httpserver import RemoteHTTPServer

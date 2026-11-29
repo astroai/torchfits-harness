@@ -18,7 +18,9 @@ function           today (1.3.x)                              when it lands
 =================  =========================================  ====================
 
 The SSRF guard refuses loopback URLs; ``allow_loopback`` lets 127.0.0.1 (the
-lane's own servers) through in the benchmark process only.
+lane's own servers) through in the benchmark process only: with torchfits'
+documented ``TORCHFITS_ALLOW_PRIVATE_HOSTS=1`` opt-in from 1.4.0 on, by
+substituting two ``http_util`` functions on 1.3.x, which has no opt-in.
 """
 
 from __future__ import annotations
@@ -49,6 +51,12 @@ def allow_loopback() -> None:
     try:
         from torchfits import http_util
     except ImportError:
+        return
+    from torchfits_harness import subject_at_least
+
+    if subject_at_least("1.4.0"):
+        os.environ["TORCHFITS_ALLOW_PRIVATE_HOSTS"] = "1"
+        _PATCHED = True
         return
     orig = getattr(http_util, "_resolve_public_addrs", None)
     if orig is not None:
