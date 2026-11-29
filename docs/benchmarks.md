@@ -345,6 +345,84 @@ corrupt or partial cache entry. `pixi run remote-test` asserts the
 invariant (exact data or an exception, no corrupt final cache entry); the
 report records which scenarios already meet the retry half.
 
+### First run: before the RC work (`remote_ci_wan_20261129_062146`)
+
+Subject: the torchfits wheel built from fix/assessment-wave @ 4b38939
+(version string 1.3.3, before any RC-* change), `ci` tier, `wan` profile
+(20 ms, 100 MB/s), one shared 4-core Linux x86_64 host; noise floor flat 5 %
+(no remote floor measured yet: every loss below has a CI well clear of it).
+Files: [`docs/assets/bench/remote_ci_wan_20261129_062146/`](assets/bench/remote_ci_wan_20261129_062146/remote.md)
+(`remote.md` has the per-arm table and the fault matrix).
+Torchfits against the fastest alternative per case: **2 wins, 14 losses,
+11 skipped** (geomean 2.57×).
+
+| case | fastest alternative | its median | torchfits | ratio [95% CI] | verdict |
+|---|---|---|---|---|---|
+| `http_cutout_plain_cold` | fitsio_staged | 186 ms | 69 ms | 0.37 [0.36, 0.38] | win |
+| `http_table_columns_warm` | astropy_staged | 5.97 ms | 1.74 ms | 0.29 [0.26, 0.33] | win |
+| `http_fetch_large_cold` | fsspec | 185 ms | 208 ms | 1.12 [1.11, 1.13] | loss |
+| `http_read_large_warm` | astropy_staged | 4.55 ms | 5.55 ms | 1.22 [1.18, 1.25] | loss |
+| `http_table_columns_cold` | fitsio_staged | 205 ms | 262 ms | 1.28 [1.26, 1.31] | loss |
+| `http_table_rows_cold` | fitsio_staged | 189 ms | 249 ms | 1.32 [1.31, 1.34] | loss |
+| `http_loader_first_batch_cold` | fitsio_staged | 153 ms | 209 ms | 1.37 [1.09, 1.56] | loss |
+| `http_cutout_rice_cold` | fitsio_staged | 155 ms | 229 ms | 1.48 [1.47, 1.52] | loss |
+| `http_loader_epoch_warm` | fitsio_staged | 5.32 ms | 14.6 ms | 2.75 [2.61, 2.86] | loss |
+| `http_table_where_cold` | fitsio_staged | 196 ms | 762 ms | 3.89 [3.81, 3.95] | loss |
+| `http_small_files_cold` | fsspec | 147 ms | 663 ms | 4.51 [3.84, 5.14] | loss |
+| `http_loader_epoch_cold` | fitsio_staged | 162 ms | 1.27 s | 7.82 [7.10, 8.74] | loss |
+| `http_cutout_rice_warm` | fitsio_staged | 7.9 ms | 65.1 ms | 8.23 [7.83, 9.23] | loss |
+| `http_header_cold` | fsspec | 21.5 ms | 247 ms | 11.50 [11.41, 11.55] | loss |
+| `http_read_large_cold` | fitsio_staged | 192 ms | 2.50 s | 12.97 [12.87, 13.01] | loss |
+| `http_mef_ext_cold` | fitsio_staged | 103 ms | 1.65 s | 16.00 [15.93, 16.15] | loss |
+| `s3_*` (7 cases) | | | | | skipped: no `s3://` source (RC-1) |
+| `fs_stage_*` (2) | | | | | skipped: no `torchfits.stage` (RC-6) |
+| `vos_*` (2) | | | | | skipped: CANFAR only |
+
+What the counters show (per call, from `metrics.csv`):
+
+- **`torchfits.read(url)` downloads the file ten times.** A cold read of the
+  16.8 MB image costs 40 requests and 168.5 MB on the wire: the read opens
+  the URL through CFITSIO's network driver five times, and every open probes
+  `.gz` and `.Z` (two 404s) and then GETs the whole file twice. The MEF
+  extension read moves 85 MB for an 8.4 MB file; `table.read_torch(...,
+  where=)` 50.6 MB (3 opens) for a 16.8 MB table; `read_header` 16.8 MB
+  (the whole file, 4 requests) where astropy + fsspec reads 5.2 MB (one
+  readahead block) and a raw range read 2880 bytes. This is the RC-5 target:
+  one open, Range reads of the header and the needed bytes.
+- **Partial reads already win where they exist.** The uncompressed cutout
+  goes through `read_subset_http` (2 Range requests, 2.1 MB) and beats every
+  alternative by 2.7×. The RICE cutout downloads the whole 12.8 MB file
+  (no tile-level Range reads yet) and its warm read still sends two Range
+  requests to probe the header before falling back to the cached copy (65 ms
+  versus 8 ms for fitsio on a staged copy).
+- **Many files are fetched one at a time.** 128 small files: torchfits'
+  prefetch path 663 ms (193 files/s) versus one concurrent fsspec batch
+  147 ms (871 files/s); a cold `DataLoader` epoch 1.27 s versus 0.16 s for
+  "stage with fsspec, then read with fitsio", although torchfits reaches the
+  first batch in 209 ms (the stage-first workflow's 153 ms is the time to
+  stage all 128 files, so it should grow with the dataset while torchfits'
+  first batch should not; the `full` tier will show it). astropy + fsspec
+  per item takes 11.2 s.
+- **Warm, torchfits is fast on tables, not on images.** Warm column
+  projection beats astropy 3.4×; a warm image read is 22 % behind astropy
+  on the staged copy and a warm `DataLoader` epoch over cached URLs 2.75×
+  behind fitsio on staged paths (per-item cache resolution plus dataset
+  overhead; not profiled yet).
+- **S3 baselines torchfits must beat (RC-1, `s3_*`):** one 16.8 MB object
+  in 194 ms with obstore (87 MB/s at a 100 MB/s cap), 223 ms s5cmd, 236 ms
+  s3fs, 307 ms rclone, 774 ms `aws s3 cp` (interpreter start-up); 128
+  objects in 169 ms with s5cmd, 232 ms obstore (16 threads), 432 ms s3fs,
+  911 ms rclone, 926 ms awscli; a cold epoch staged with s5cmd 171 ms versus
+  6.2 s for astropy + s3fs per item.
+- **Fault matrix (RC-7).** No scenario left a corrupt or partial final
+  cache entry, and every permanent fault surfaced as an exception. No
+  transient fault is retried by the cache fetch yet: a single 503, 429,
+  truncated body, reset or stalled response fails the call (as
+  `urllib.error.HTTPError`, `OSError: short download` or `TimeoutError`,
+  not a torchfits error type) and the user's retry succeeds. The CFITSIO
+  read path survives the same faults only because it opens the URL five
+  times.
+
 ### Real endpoints (CANFAR, HPC)
 
 `bench-remote --external` starts no servers: cases read `TFH_REMOTE_HTTP`

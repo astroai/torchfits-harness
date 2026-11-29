@@ -1,0 +1,28 @@
+domain,case_id,operation,mode,mmap_target,base_method,base_library,verdict,note,base_s,cand_s,ratio,ci_lo,ci_hi,ci,floor,floor_src
+remote,fs_stage_large_files,stage,default,auto,shutil,shutil,skipped,torchfits.stage is not in this subject yet (plan RC-6),,,,,,,,
+remote,fs_stage_small_files,stage,default,auto,shutil,shutil,skipped,torchfits.stage is not in this subject yet (plan RC-6),,,,,,,,
+remote,http_cutout_plain_cold,cutout,default,auto,fitsio_staged,fitsio_staged,win,,0.18648611,0.0690324985,0.3701750146431818,0.3633589719335091,0.3819911616516412,paired,0.05,none
+remote,http_cutout_rice_cold,cutout,default,auto,fitsio_staged,fitsio_staged,loss,,0.154720671,0.228806697,1.4788372880052982,1.4656350191422929,1.5186281018328576,paired,0.05,none
+remote,http_cutout_rice_warm,cutout,default,auto,fitsio_staged,fitsio_staged,loss,,0.00790129,0.065064172,8.234626497698477,7.834422026426444,9.22943633601902,paired,0.05,none
+remote,http_fetch_large_cold,fetch,default,auto,fsspec,fsspec,loss,,0.185355658,0.207968366,1.1219963194271532,1.1137211838224081,1.1312901626310272,paired,0.05,none
+remote,http_header_cold,first_byte,default,auto,fsspec,fsspec,loss,,0.0215267175,0.247466402,11.495779697949768,11.411201635434443,11.552743462376396,paired,0.05,none
+remote,http_loader_epoch_cold,epoch,default,auto,fitsio_staged,fitsio_staged,loss,,0.162442855,1.27050253,7.821227532599079,7.096664815193658,8.74458024026686,paired,0.05,none
+remote,http_loader_epoch_warm,epoch,default,auto,fitsio_staged,fitsio_staged,loss,,0.0053155975,0.0146151355,2.749481220126242,2.6072219023372494,2.8615103933478756,paired,0.05,none
+remote,http_loader_first_batch_cold,first_batch,default,auto,fitsio_staged,fitsio_staged,loss,,0.152910277,0.208882001,1.3660429180963423,1.0872576267879612,1.5557570430188596,paired,0.05,none
+remote,http_mef_ext_cold,read_full,default,auto,fitsio_staged,fitsio_staged,loss,,0.103098665,1.64992112,16.003321866485855,15.932169539209799,16.153713501853257,paired,0.05,none
+remote,http_read_large_cold,read_full,default,auto,fitsio_staged,fitsio_staged,loss,,0.192375145,2.49502966,12.969605091135865,12.871800240396503,13.013108376247843,paired,0.05,none
+remote,http_read_large_warm,read_full,default,auto,astropy_staged,astropy_staged,loss,,0.004553169,0.005551353,1.2192284099272397,1.1828094487586118,1.2527083044084488,paired,0.05,none
+remote,http_small_files_cold,fetch_many,default,auto,fsspec,fsspec,loss,,0.147017045,0.662882336,4.508880815456192,3.8413995798311658,5.144266317319719,paired,0.05,none
+remote,http_table_columns_cold,projection,default,auto,fitsio_staged,fitsio_staged,loss,,0.204806747,0.261689905,1.2777406449407644,1.2611903937152718,1.3122709211412853,paired,0.05,none
+remote,http_table_columns_warm,projection,default,auto,astropy_staged,astropy_staged,win,,0.005971988,0.00173938,0.2912564459272189,0.2625136119053079,0.33402999563061836,paired,0.05,none
+remote,http_table_rows_cold,row_slice,default,auto,fitsio_staged,fitsio_staged,loss,,0.188882137,0.249411265,1.3204597796349582,1.314237286816944,1.3418954390001911,paired,0.05,none
+remote,http_table_where_cold,where,default,auto,fitsio_staged,fitsio_staged,loss,,0.19612223,0.762063981,3.8856583519369523,3.811893130473343,3.950328490626867,paired,0.05,none
+remote,s3_cutout_rice_cold,cutout,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,skipped,torchfits has no s3:// object-store source yet (plan RC-1); the arm runs once torchfits.data.remote accepts s3:// URLs,,,,,,,,
+remote,s3_fetch_large_cold,fetch,default,auto,obstore,obstore,skipped,torchfits has no s3:// object-store source yet (plan RC-1); the arm runs once torchfits.data.remote accepts s3:// URLs,,,,,,,,
+remote,s3_loader_epoch_cold,epoch,default,auto,s5cmd,s5cmd,skipped,torchfits has no s3:// object-store source yet (plan RC-1); the arm runs once torchfits.data.remote accepts s3:// URLs,,,,,,,,
+remote,s3_loader_epoch_warm,epoch,default,auto,fitsio_staged,fitsio_staged,skipped,torchfits has no s3:// object-store source yet (plan RC-1); the arm runs once torchfits.data.remote accepts s3:// URLs,,,,,,,,
+remote,s3_read_large_cold,read_full,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,skipped,torchfits has no s3:// object-store source yet (plan RC-1); the arm runs once torchfits.data.remote accepts s3:// URLs,,,,,,,,
+remote,s3_small_files_cold,fetch_many,default,auto,s5cmd,s5cmd,skipped,torchfits has no s3:// object-store source yet (plan RC-1); the arm runs once torchfits.data.remote accepts s3:// URLs,,,,,,,,
+remote,s3_table_columns_cold,projection,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,skipped,torchfits has no s3:// object-store source yet (plan RC-1); the arm runs once torchfits.data.remote accepts s3:// URLs,,,,,,,,
+remote,vos_fetch_large_cold,fetch,default,auto,vcp,vcp,skipped,TFH_REMOTE_VOS unset: VOSpace cases run on CANFAR only (scripts/canfar_remote_lane.sh),,,,,,,,
+remote,vos_small_files_cold,fetch_many,default,auto,vcp,vcp,skipped,TFH_REMOTE_VOS unset: VOSpace cases run on CANFAR only (scripts/canfar_remote_lane.sh),,,,,,,,
