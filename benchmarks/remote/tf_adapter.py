@@ -107,13 +107,24 @@ def require_source(url: str) -> None:
         )
 
 
+def has_partial_reads() -> bool:
+    """True when http(s) reads fetch only the byte ranges they need (RC-5)."""
+    try:
+        import importlib
+
+        importlib.import_module("torchfits._io_engine.remote_partial")
+    except ImportError:
+        return False
+    return True
+
+
 def api_summary() -> dict[str, Any]:
     t = tf()
     return {
         "torchfits": getattr(t, "__version__", "?"),
         "stage": has_stage(),
         "s3": supports_s3(),
-        "partial_remote_reads": "read_subset_http (uncompressed 2-D only)",
+        "partial_remote_reads": has_partial_reads(),
     }
 
 
@@ -191,8 +202,14 @@ def fetch(url: str, cache: Path) -> str:
     return resolve_local_path(url, cache_dir=cache)
 
 
-def fetch_many(urls: Sequence[str], cache: Path, workers: int = 8) -> list[str]:
-    """Make many remote files local, concurrently where torchfits can."""
+def fetch_many(
+    urls: Sequence[str], cache: Path, workers: int | None = None
+) -> list[str]:
+    """Make many remote files local, concurrently where torchfits can.
+
+    ``workers=None`` keeps torchfits' own default concurrency, so the case
+    measures what a user gets without tuning.
+    """
     require_source(urls[0])
     if has_stage():
         out = _stage(list(urls), cache, workers)
