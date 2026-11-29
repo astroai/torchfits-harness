@@ -223,8 +223,9 @@ def compare(
             else str(crow.get("method", "torchfits"))
             for k in CASE_KEY
         )
-        f = floor.lookup(fkey)
-        _raw, fsrc = floor.measured(fkey)
+        scope = "within" if paired else "across"
+        f = floor.lookup(fkey, scope)
+        _raw, fsrc = floor.measured(fkey, scope)
         rec.update(
             base_s=bt,
             cand_s=ct,
@@ -442,6 +443,10 @@ def main(argv: list[str] | None = None) -> int:
         cl = f"{cand_run.label}" + (f":{csub}" if csub else "")
         title = f"{cl} vs {bl} ({args.library})"
 
+    # Arms of one interleaved run are compared with the same-session floor;
+    # arms of two runs with the cross-session one.
+    scope = "within" if paired else "across"
+    floor_desc += f"; {scope}-session floors"
     result = compare(
         base_run,
         cand_run,
@@ -471,10 +476,15 @@ def main(argv: list[str] | None = None) -> int:
         scored = result[result["verdict"].isin(["win", "tie", "loss"])]
         for _, r in scored.iterrows():
             nf.merge(
-                tuple(str(r.get(k, "")) for k in CASE_KEY), symmetric_rel(r["ratio"])
+                tuple(str(r.get(k, "")) for k in CASE_KEY),
+                symmetric_rel(r["ratio"]),
+                scope,
             )
         nf.write(args.write_noise_floor)
-        print(f"wrote noise floor for {len(scored)} cases to {args.write_noise_floor}")
+        print(
+            f"wrote {scope}-session noise floor for {len(scored)} cases "
+            f"to {args.write_noise_floor}"
+        )
     if args.fail_on_loss:
         bad = result["verdict"].isin(["loss", "error"]).sum()
         if bad:

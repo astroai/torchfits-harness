@@ -3,14 +3,18 @@
 
 Runs ``bench_ab.py`` ``--runs`` times (default 2, independent sessions), each
 with two copies of one subject (``a`` and ``b``) interleaved, then records
-every same-build difference per case into one floor CSV (max |effect|):
+every same-build difference per case into one floor CSV (max |effect| per
+case and scope):
 
-- within each run, ``b`` vs ``a`` (two processes, one session);
-- across each pair of runs, ``a`` vs ``a`` and ``b`` vs ``b`` (two sessions).
+- ``within``: ``b`` vs ``a`` inside each run (two processes, one session),
+  the floor for paired comparisons such as the PR gate;
+- ``across``: ``a`` vs ``a`` and ``b`` vs ``b`` between each pair of runs
+  (two sessions), the floor for comparing two separate runs.
 
 The CSV is what ``bench-compare --noise-floor`` and ``bench-gate`` read.
 Measure it on the machine class that runs the comparisons: a floor from a
-laptop does not transfer to a CI runner.
+laptop does not transfer to a CI runner. ``--merge`` adds sessions to an
+existing file.
 
     pixi run bench-noise-floor --subject dist/torchfits-*.whl \\
         -o benchmarks/baselines/gate-noise-floor-linux-x86_64.csv

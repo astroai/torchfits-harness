@@ -20,6 +20,7 @@ import gc
 import json
 import os
 import platform
+import shutil
 import sys
 import tempfile
 import time
@@ -122,6 +123,8 @@ def main() -> int:
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
             reply({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+    calls.clear()
+    shutil.rmtree(scratch, ignore_errors=True)
     return 0
 
 

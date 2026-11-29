@@ -39,6 +39,7 @@ import math
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -425,6 +426,7 @@ def main(argv: list[str] | None = None) -> int:
         ensure_subject(name, spec, subjects_dir)
         for name, spec in parse_subjects(args.subject)
     ]
+    own_fixtures = args.fixtures_dir is None
     fixtures = args.fixtures_dir or Path(tempfile.mkdtemp(prefix="torchfits_ab_fx_"))
     print(
         f"[bench-ab] run_id={run_id} suite={args.suite} cases={len(cases)}", flush=True
@@ -508,6 +510,8 @@ def main(argv: list[str] | None = None) -> int:
         for w in workers.values():
             w.close()
         log.close()
+        if own_fixtures:
+            shutil.rmtree(fixtures, ignore_errors=True)
 
     meta["elapsed_s"] = round(time.perf_counter() - t_start, 1)
     with (run_dir / "results.csv").open("w", encoding="utf-8", newline="") as fh:

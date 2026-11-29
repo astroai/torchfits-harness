@@ -92,23 +92,39 @@ def test_verdict_ignores_sub_timer_deltas() -> None:
     assert verdict(2.0, 1.9, 2.1, floor=0.05, abs_delta_s=5e-7, min_abs_s=1e-6) == "tie"
 
 
-def test_noise_floor_roundtrip_fallbacks_and_merge(tmp_path: Path) -> None:
+def test_noise_floor_roundtrip_scopes_fallbacks_and_merge(tmp_path: Path) -> None:
     nf = NoiseFloor.empty(scale=1.0, minimum=0.0)
     k1 = ("table", "t1", "read_full", "torchfits", "default", "auto")
     k2 = ("table", "t2", "read_full", "torchfits", "default", "auto")
-    nf.merge(k1, 0.04)
-    nf.merge(k1, 0.10)
-    nf.merge(k2, 0.02)
+    nf.merge(k1, 0.04, "within")
+    nf.merge(k1, 0.10, "within")
+    nf.merge(k2, 0.02, "within")
+    nf.merge(k1, 0.50, "across")
     path = tmp_path / "floor.csv"
     nf.write(path)
     back = NoiseFloor.load(path, scale=2.0, minimum=0.05)
-    assert back.floors[k1] == (0.10, 2)
-    assert back.lookup(k1) == pytest.approx(0.20)
-    assert back.lookup(k2) == pytest.approx(0.05)  # minimum wins
-    raw, src = back.measured(("table", "unseen", "x", "torchfits", "default", "auto"))
-    assert src == "domain" and raw is not None and 0.02 <= raw <= 0.10
-    assert back.measured(("image", "unseen", "x", "", "", ""))[1] == "global"
+    assert back.floors[("within", *k1)] == (0.10, 2)
+    assert back.lookup(k1, "within") == pytest.approx(0.20)
+    assert back.lookup(k1, "across") == pytest.approx(1.00)
+    assert back.lookup(k2, "within") == pytest.approx(0.05)  # minimum wins
+    # k2 has no cross-session floor: the across scope's domain fallback wins
+    # over the within scope's exact entry.
+    assert back.measured(k2, "across") == (pytest.approx(0.50), "across/domain")
+    raw, src = back.measured(("table", "unseen", "x", "", "", ""), "within")
+    assert src == "within/domain" and raw is not None and 0.02 <= raw <= 0.10
+    assert back.measured(("image", "unseen", "x", "", "", ""), "within")[1] == (
+        "within/global"
+    )
     assert symmetric_rel(1.1) == pytest.approx(symmetric_rel(1 / 1.1))
+    # Files written before scopes existed are cross-session floors.
+    legacy = tmp_path / "legacy.csv"
+    legacy.write_text(
+        ",".join([*CASE_KEY, "floor_rel", "n_pairs"])
+        + "\n"
+        + ",".join([*k1, "0.3", "1"])
+        + "\n"
+    )
+    assert NoiseFloor.load(legacy).floors == {("across", *k1): (0.3, 1)}
 
 
 def _write_run(
@@ -197,7 +213,8 @@ def test_compare_flags_an_injected_loss_and_passes_a_same_build_run(
     assert rc == 0
     rows = list(csv.DictReader(floor.open()))
     assert [r["case_id"] for r in rows] == ["gone", "same", "slow"]
-    assert list(rows[0]) == [*CASE_KEY, "floor_rel", "n_pairs"]
+    assert {r["scope"] for r in rows} == {"across"}
+    assert list(rows[0]) == ["scope", *CASE_KEY, "floor_rel", "n_pairs"]
     assert all(float(r["floor_rel"]) < 0.05 for r in rows)
 
 

@@ -27,7 +27,7 @@ import numpy as np
 # Rows are matched across runs on these columns (the compare2.py key).
 CASE_KEY = ("domain", "case_id", "operation", "method", "mode", "mmap_target")
 
-NOISE_FLOOR_COLUMNS = [*CASE_KEY, "floor_rel", "n_pairs"]
+NOISE_FLOOR_COLUMNS = ["scope", *CASE_KEY, "floor_rel", "n_pairs"]
 
 _Z = {0.80: 1.2816, 0.90: 1.6449, 0.95: 1.9600, 0.99: 2.5758}
 
@@ -180,16 +180,23 @@ def _key(row: Mapping[str, object]) -> tuple[str, ...]:
     return tuple(str(row.get(k, "") or "") for k in CASE_KEY)
 
 
+SCOPES = ("within", "across")
+
+
 @dataclass
 class NoiseFloor:
     """Per-case relative floors measured from runs of the same build.
 
-    Lookup falls back to a per-domain and then a global 90th percentile of the
-    measured floors, so a case the floor runs never saw still gets a
-    representative floor. ``scale`` and ``minimum`` are applied on lookup.
+    Two scopes: ``within`` is the effect two copies of one build show inside
+    one interleaved session (what a paired, same-run comparison sees);
+    ``across`` is the effect between two sessions (what comparing two runs
+    sees, time-of-day drift included). Lookup falls back to a per-domain and
+    then a global 90th percentile of the scope's floors, then to the other
+    scope, so a case the floor runs never saw still gets a representative
+    floor. ``scale`` and ``minimum`` are applied on lookup.
     """
 
-    floors: dict[tuple[str, ...], tuple[float, int]]
+    floors: dict[tuple[str, ...], tuple[float, int]]  # (scope, *CASE_KEY)
     scale: float = 1.5
     minimum: float = 0.05
 
@@ -204,36 +211,51 @@ class NoiseFloor:
         floors: dict[tuple[str, ...], tuple[float, int]] = {}
         with Path(path).open(encoding="utf-8", newline="") as fh:
             for row in csv.DictReader(fh):
-                floors[_key(row)] = (float(row["floor_rel"]), int(row["n_pairs"]))
+                scope = str(row.get("scope") or "across")
+                floors[(scope, *_key(row))] = (
+                    float(row["floor_rel"]),
+                    int(row["n_pairs"]),
+                )
         return cls(floors, scale=scale, minimum=minimum)
 
-    def _fallback(self, domain: str) -> float | None:
-        dom = [f for k, (f, _n) in self.floors.items() if k[0] == domain]
-        vals = dom or [f for f, _n in self.floors.values()]
-        if not vals:
-            return None
-        return float(np.quantile(np.asarray(vals), 0.9))
+    def _fallback(self, scope: str, domain: str) -> tuple[float | None, str]:
+        mine = {k[1:]: f for k, (f, _n) in self.floors.items() if k[0] == scope}
+        dom = [f for k, f in mine.items() if k[0] == domain]
+        if dom:
+            return float(np.quantile(np.asarray(dom), 0.9)), "domain"
+        if mine:
+            return float(np.quantile(np.asarray(list(mine.values())), 0.9)), "global"
+        return None, "none"
 
-    def measured(self, key: tuple[str, ...]) -> tuple[float | None, str]:
-        """Return ``(raw floor, source)`` with source exact/domain/global/none."""
-        if key in self.floors:
-            return self.floors[key][0], "exact"
-        fb = self._fallback(key[0])
-        if fb is None:
-            return None, "none"
-        has_domain = any(k[0] == key[0] for k in self.floors)
-        return fb, "domain" if has_domain else "global"
+    def measured(
+        self, key: tuple[str, ...], scope: str = "across"
+    ) -> tuple[float | None, str]:
+        """Return ``(raw floor, source)``; source names scope and match level."""
+        # The requested scope first (exact, then its fallbacks): a floor from
+        # the other scope measures a different kind of noise.
+        for sc in [scope] + [s for s in SCOPES if s != scope]:
+            if (sc, *key) in self.floors:
+                return self.floors[(sc, *key)][0], f"{sc}/exact"
+            raw, level = self._fallback(sc, key[0])
+            if raw is not None:
+                return raw, f"{sc}/{level}"
+        return None, "none"
 
-    def lookup(self, key: tuple[str, ...]) -> float:
-        raw, _src = self.measured(key)
+    def lookup(self, key: tuple[str, ...], scope: str = "across") -> float:
+        raw, _src = self.measured(key, scope)
         return max(self.minimum, (raw or 0.0) * self.scale)
 
-    def merge(self, key: tuple[str, ...], observed: float) -> None:
-        old = self.floors.get(key)
+    def merge(
+        self, key: tuple[str, ...], observed: float, scope: str = "across"
+    ) -> None:
+        if scope not in SCOPES:
+            raise ValueError(f"scope must be one of {SCOPES}")
+        full = (scope, *key)
+        old = self.floors.get(full)
         if old is None:
-            self.floors[key] = (observed, 1)
+            self.floors[full] = (observed, 1)
         else:
-            self.floors[key] = (max(old[0], observed), old[1] + 1)
+            self.floors[full] = (max(old[0], observed), old[1] + 1)
 
     def write(self, path: Path) -> None:
         path = Path(path)

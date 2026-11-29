@@ -101,20 +101,25 @@ apart. Every comparison therefore follows these rules.
    full matrix.
 4. **Measure the noise floor.** `pixi run bench-noise-floor` runs two
    independent sessions, each with two copies of one build, and records per
-   case the largest same-build effect, within and across sessions. The gate's
-   floor is `benchmarks/baselines/gate-noise-floor-linux-x86_64.csv`; floors
-   are per machine class, so measure one where the comparison runs (the gate
-   workflow's `noise-floor` mode does this on a GitHub runner). For contrast,
+   case the largest same-build effect in two scopes: `within` one session
+   (the floor for paired comparisons, such as the gate) and `across` two
+   sessions (the floor for comparing two separate runs). The gate's floor,
+   `benchmarks/baselines/gate-noise-floor-linux-x86_64.csv`, comes from four
+   A/A sessions on a 4-core host shared with other jobs: within a session
+   the floors are 1–21 % (median 5 %), across sessions 3–114 % (median 15 %).
+   That gap is why releases are compared interleaved. Floors are per machine
+   class, so measure one where the comparison runs (the gate workflow's
+   `noise-floor` mode does this on a GitHub runner).
    `benchmarks/baselines/bench-all-user-noise-floor-linux-x86_64.csv` is the
-   floor of two `bench-all --profile user` runs of 1.3.3 on the same host:
-   median 10 %, 90th percentile 41 % (images) and 28 % (tables), so one such
-   run cannot rank two releases.
+   cross-session floor of two `bench-all --profile user` runs of 1.3.3 on the
+   same host: median 10 %, 90th percentile 41 % (images) and 28 % (tables), so
+   one such run cannot rank two releases.
 5. **Give a verdict.** `pixi run bench-compare` reports per case the ratio
    candidate / baseline time (below 1: the candidate is faster) with a 95 %
    bootstrap CI, paired by round when both arms come from one interleaved
-   run, and compares it with the case's floor (the measured floor × 1.5,
-   never below 5 %; cases the floor runs did not see use their domain's 90th
-   percentile):
+   run, and compares it with the case's floor in the matching scope (the
+   measured floor × 1.5, never below 5 %; cases the floor runs did not see use
+   their domain's 90th percentile):
 
 | Verdict | Rule |
 |---|---|
@@ -147,8 +152,10 @@ pixi run bench-compare RUN_A RUN_B --noise-floor FLOOR.csv
 small, large, scaled and MEF; cutouts of a plain and a RICE image; RICE and
 GZIP_2 reads and a RICE write; table read small and large, projection, row
 window and `where=`; a 300-card header; a `DataLoader` epoch) for the
-candidate and a baseline, interleaved, within 240 s of timing, and exits 1
-only on a loss or an error. The baseline is the latest PyPI release by
+candidate and a baseline, interleaved, within 240 s of timing. A case that
+loses or errors is timed again in a fresh confirmation session (only those
+cases, at least 12 rounds), and the gate exits 1 only on a case that loses in
+both, so one burst of load on a shared runner cannot fail a PR. The baseline is the latest PyPI release by
 default; pass `--baseline torchfits==X.Y.Z`, a wheel, or
 `--baseline-results <run>` for a published run (a cross-session comparison:
 noisier, unpaired). It writes `gate.md` and `gate_verdicts.csv` next to the
