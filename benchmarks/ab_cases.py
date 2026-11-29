@@ -1,0 +1,728 @@
+"""Case registry for the interleaved A/B runner (``bench_ab.py``).
+
+Every case names a fixture, a domain and an operation, and gives one factory
+per library. A factory receives the fixture directory and a scratch
+directory and returns the zero-argument call that is timed. Factories import
+their library lazily: the coordinator builds fixtures without importing
+torchfits, and a worker only imports what its arms need.
+
+Fixtures are written with numpy and astropy only, so every torchfits subject
+reads byte-identical files.
+
+Suites:
+
+- ``gate``: the bounded PR-gate subset, one or two cases per domain (image
+  read small/large/scaled/MEF, cutout, compressed read and write, table read,
+  projection, row window and ``where=``, header, dataset loader).
+- ``standard``: ``gate`` plus wider dtype, size and table variants.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+
+Factory = Callable[[Path, Path], Callable[[], Any]]
+
+
+@dataclass(frozen=True)
+class Case:
+    case_id: str
+    domain: str
+    operation: str
+    fixture: str  # "" for cases that make their own data (writes)
+    impls: dict[str, Factory]
+    suites: tuple[str, ...] = ("standard",)
+    label: str = ""
+    extra_fixtures: tuple[str, ...] = field(default_factory=tuple)
+
+
+# --------------------------------------------------------------------------
+# Fixtures (astropy + numpy only)
+# --------------------------------------------------------------------------
+
+_SEED = 20261129
+
+
+def _rng(salt: int) -> np.random.Generator:
+    return np.random.default_rng(_SEED + salt)
+
+
+def _write_image(path: Path, data: np.ndarray, **cards: Any) -> None:
+    from astropy.io import fits
+
+    hdu = fits.PrimaryHDU(data)
+    for k, v in cards.items():
+        hdu.header[k] = v
+    hdu.writeto(path, overwrite=True)
+
+
+def _fx_image(shape: tuple[int, ...], dtype: str, salt: int) -> Callable[[Path], None]:
+    def make(path: Path) -> None:
+        rng = _rng(salt)
+        if np.dtype(dtype).kind == "f":
+            data = rng.normal(size=shape).astype(dtype)
+        else:
+            info = np.iinfo(dtype)
+            data = rng.integers(
+                max(info.min, -30000), min(info.max, 30000), size=shape
+            ).astype(dtype)
+        _write_image(path, data)
+
+    return make
+
+
+def _fx_scaled(path: Path) -> None:
+    from astropy.io import fits
+
+    data = _rng(3).integers(-20000, 20000, size=(1024, 1024)).astype(np.int16)
+    hdu = fits.PrimaryHDU(data)
+    hdu.header["BSCALE"] = 0.5
+    hdu.header["BZERO"] = 100.0
+    hdu.writeto(path, overwrite=True)
+
+
+def _fx_mef(path: Path) -> None:
+    from astropy.io import fits
+
+    rng = _rng(4)
+    hdus: list[Any] = [fits.PrimaryHDU()]
+    for i in range(8):
+        hdus.append(
+            fits.ImageHDU(
+                rng.normal(size=(256, 256)).astype(np.float32), name=f"SCI{i}"
+            )
+        )
+    fits.HDUList(hdus).writeto(path, overwrite=True)
+
+
+def _fx_compressed(
+    algo: str, shape: tuple[int, int], dtype: str, salt: int
+) -> Callable[[Path], None]:
+    def make(path: Path) -> None:
+        from astropy.io import fits
+
+        rng = _rng(salt)
+        # Smooth-ish data so the codecs have structure to work on.
+        yy, xx = np.mgrid[0 : shape[0], 0 : shape[1]]
+        base = 1000.0 + 200.0 * np.sin(xx / 37.0) * np.cos(yy / 53.0)
+        data = (base + rng.normal(scale=10.0, size=shape)).astype(dtype)
+        fits.HDUList(
+            [fits.PrimaryHDU(), fits.CompImageHDU(data, compression_type=algo)]
+        ).writeto(path, overwrite=True)
+
+    return make
+
+
+def _fx_table(nrows: int, salt: int) -> Callable[[Path], None]:
+    def make(path: Path) -> None:
+        from astropy.io import fits
+
+        rng = _rng(salt)
+        cols = [
+            fits.Column(name="ID", format="K", array=np.arange(nrows, dtype=np.int64)),
+            fits.Column(name="RA", format="D", array=rng.uniform(0, 360, nrows)),
+            fits.Column(name="DEC", format="D", array=rng.uniform(-90, 90, nrows)),
+            fits.Column(
+                name="FLUX", format="E", array=rng.normal(size=nrows).astype("f4")
+            ),
+            fits.Column(
+                name="MAG",
+                format="E",
+                array=rng.uniform(14, 26, nrows).astype("f4"),
+            ),
+            fits.Column(
+                name="FLAG",
+                format="J",
+                array=rng.integers(0, 16, nrows).astype("i4"),
+            ),
+            fits.Column(
+                name="CCD", format="I", array=rng.integers(0, 40, nrows).astype("i2")
+            ),
+            fits.Column(
+                name="BAND",
+                format="4A",
+                array=np.array(["u", "g", "r", "i"])[rng.integers(0, 4, nrows)],
+            ),
+        ]
+        fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU.from_columns(cols)]).writeto(
+            path, overwrite=True
+        )
+
+    return make
+
+
+def _fx_header(path: Path) -> None:
+    from astropy.io import fits
+
+    hdu = fits.PrimaryHDU(np.zeros((8, 8), dtype=np.float32))
+    for i in range(300):
+        hdu.header[f"KEY{i:04d}"] = (i * 1.5, f"card {i}")
+    hdu.writeto(path, overwrite=True)
+
+
+def _fx_stamps(path: Path) -> None:
+    # A directory of 64 small images for the dataset loader case.
+    path.mkdir(parents=True, exist_ok=True)
+    rng = _rng(9)
+    for i in range(64):
+        _write_image(
+            path / f"stamp_{i:03d}.fits", rng.normal(size=(64, 64)).astype("f4")
+        )
+
+
+FIXTURES: dict[str, Callable[[Path], None]] = {
+    "img_small_i16": _fx_image((64, 64), "int16", 1),
+    "img_medium_f32": _fx_image((1024, 1024), "float32", 2),
+    "img_large_f32": _fx_image((2048, 2048), "float32", 5),
+    "img_medium_u8": _fx_image((1024, 1024), "uint8", 6),
+    "img_cube_f32": _fx_image((16, 256, 256), "float32", 7),
+    "img_scaled_i16": _fx_scaled,
+    "mef_8x256": _fx_mef,
+    "comp_rice_i16": _fx_compressed("RICE_1", (1024, 1024), "int16", 10),
+    "comp_gzip2_i32": _fx_compressed("GZIP_2", (512, 512), "int32", 11),
+    "comp_hcompress_i16": _fx_compressed("HCOMPRESS_1", (512, 512), "int16", 12),
+    "table_1k": _fx_table(1_000, 20),
+    "table_200k": _fx_table(200_000, 21),
+    "header_300": _fx_header,
+    "stamps_64": _fx_stamps,
+}
+
+_DIR_FIXTURES = {"stamps_64"}
+
+
+def fixture_path(root: Path, name: str) -> Path:
+    return root / (name if name in _DIR_FIXTURES else f"{name}.fits")
+
+
+def make_fixtures(root: Path, names: set[str]) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    for name in sorted(n for n in names if n):
+        path = fixture_path(root, name)
+        if path.exists():
+            continue
+        FIXTURES[name](path)
+
+
+# --------------------------------------------------------------------------
+# Library helpers
+# --------------------------------------------------------------------------
+
+
+def _native(a: np.ndarray) -> np.ndarray:
+    if a.dtype.byteorder not in ("=", "|"):
+        a = a.astype(a.dtype.newbyteorder("="))
+    return np.ascontiguousarray(a)
+
+
+def _torch(a: np.ndarray) -> Any:
+    import torch
+
+    return torch.from_numpy(_native(a))
+
+
+def _table_torch(rec: Any) -> dict[str, Any]:
+    import torch
+
+    out: dict[str, Any] = {}
+    for name in rec.dtype.names:
+        col = np.asarray(rec[name])
+        out[name] = col if col.dtype.kind in "SUO" else torch.from_numpy(_native(col))
+    return out
+
+
+def _gen(fixture: str, hdu: int) -> dict[str, Factory]:
+    """Whole-HDU image read with each library, returning a tensor."""
+
+    def tf(d: Path, _t: Path) -> Callable[[], Any]:
+        import torchfits
+
+        p = str(fixture_path(d, fixture))
+        return lambda: torchfits.read(p, hdu=hdu, use_cache=False)
+
+    def ap(d: Path, _t: Path) -> Callable[[], Any]:
+        from astropy.io import fits
+
+        p = fixture_path(d, fixture)
+
+        def call() -> Any:
+            with fits.open(p) as hdul:
+                return _torch(np.array(hdul[hdu].data))
+
+        return call
+
+    def fi(d: Path, _t: Path) -> Callable[[], Any]:
+        import fitsio
+
+        p = str(fixture_path(d, fixture))
+        return lambda: _torch(fitsio.read(p, ext=hdu))
+
+    return {"torchfits": tf, "astropy": ap, "fitsio": fi}
+
+
+def _cutout(
+    fixture: str, hdu: int, box: tuple[int, int, int, int]
+) -> dict[str, Factory]:
+    x1, y1, x2, y2 = box
+
+    def tf(d: Path, _t: Path) -> Callable[[], Any]:
+        import torchfits
+
+        p = str(fixture_path(d, fixture))
+        return lambda: torchfits.read_subset(p, hdu, x1, y1, x2, y2)
+
+    def ap(d: Path, _t: Path) -> Callable[[], Any]:
+        from astropy.io import fits
+
+        p = fixture_path(d, fixture)
+
+        def call() -> Any:
+            with fits.open(p) as hdul:
+                return _torch(np.array(hdul[hdu].section[y1:y2, x1:x2]))
+
+        return call
+
+    def fi(d: Path, _t: Path) -> Callable[[], Any]:
+        import fitsio
+
+        p = str(fixture_path(d, fixture))
+
+        def call() -> Any:
+            with fitsio.FITS(p) as f:
+                return _torch(f[hdu][y1:y2, x1:x2])
+
+        return call
+
+    return {"torchfits": tf, "astropy": ap, "fitsio": fi}
+
+
+def _write(
+    shape: tuple[int, int], dtype: str, compress: str | None
+) -> dict[str, Factory]:
+    data = _rng(30).integers(0, 4000, size=shape).astype(dtype)
+
+    def tf(_d: Path, t: Path) -> Callable[[], Any]:
+        import torch
+        import torchfits
+
+        tensor = torch.from_numpy(data.copy())
+        p = str(t / "tf_out.fits")
+        if compress:
+            return lambda: torchfits.write(p, tensor, overwrite=True, compress=compress)
+        return lambda: torchfits.write(p, tensor, overwrite=True)
+
+    def ap(_d: Path, t: Path) -> Callable[[], Any]:
+        from astropy.io import fits
+
+        p = t / "ap_out.fits"
+
+        def call() -> None:
+            if compress:
+                fits.HDUList(
+                    [
+                        fits.PrimaryHDU(),
+                        fits.CompImageHDU(data, compression_type=compress),
+                    ]
+                ).writeto(p, overwrite=True)
+            else:
+                fits.PrimaryHDU(data).writeto(p, overwrite=True)
+
+        return call
+
+    def fi(_d: Path, t: Path) -> Callable[[], Any]:
+        import fitsio
+
+        p = str(t / "fi_out.fits")
+        kw = {"compress": compress.split("_")[0].lower()} if compress else {}
+        return lambda: fitsio.write(p, data, clobber=True, **kw)
+
+    return {"torchfits": tf, "astropy": ap, "fitsio": fi}
+
+
+def _table(
+    fixture: str,
+    *,
+    columns: list[str] | None = None,
+    rows: tuple[int, int] | None = None,
+    where: tuple[str, str, float] | None = None,
+) -> dict[str, Factory]:
+    """Table read: full, projection, row window (1-based start, count) or where."""
+
+    def tf(d: Path, _t: Path) -> Callable[[], Any]:
+        import torchfits
+
+        p = str(fixture_path(d, fixture))
+        kw: dict[str, Any] = {"cache_capacity": 0}
+        if where is not None:
+            col, op, val = where
+            return lambda: torchfits.table.read_torch(
+                p, hdu=1, columns=[col], where=f"{col} {op} {val}", **kw
+            )
+        if columns is not None:
+            kw["columns"] = columns
+        if rows is not None:
+            kw["start_row"], kw["num_rows"] = rows
+        return lambda: torchfits.read(p, hdu=1, mode="table", use_cache=False, **kw)
+
+    def _np_filter(values: np.ndarray) -> np.ndarray:
+        assert where is not None
+        _col, op, val = where
+        mask = values > val if op == ">" else values < val
+        return values[mask]
+
+    def ap(d: Path, _t: Path) -> Callable[[], Any]:
+        from astropy.io import fits
+
+        p = fixture_path(d, fixture)
+
+        def call() -> Any:
+            with fits.open(p) as hdul:
+                data = hdul[1].data
+                if where is not None:
+                    return _torch(_np_filter(np.asarray(data[where[0]])))
+                if columns is not None:
+                    return {c: _torch(np.asarray(data[c])) for c in columns}
+                if rows is not None:
+                    start = rows[0] - 1
+                    return _table_torch(np.asarray(data[start : start + rows[1]]))
+                return _table_torch(np.asarray(data))
+
+        return call
+
+    def fi(d: Path, _t: Path) -> Callable[[], Any]:
+        import fitsio
+
+        p = str(fixture_path(d, fixture))
+
+        def call() -> Any:
+            if where is not None:
+                col = fitsio.read(p, ext=1, columns=[where[0]])[where[0]]
+                return _torch(_np_filter(np.asarray(col)))
+            if columns is not None:
+                rec = fitsio.read(p, ext=1, columns=columns)
+                return {c: _torch(np.asarray(rec[c])) for c in columns}
+            if rows is not None:
+                start = rows[0] - 1
+                return _table_torch(
+                    fitsio.read(p, ext=1, rows=range(start, start + rows[1]))
+                )
+            return _table_torch(fitsio.read(p, ext=1))
+
+        return call
+
+    return {"torchfits": tf, "astropy": ap, "fitsio": fi}
+
+
+def _header(fixture: str) -> dict[str, Factory]:
+    def tf(d: Path, _t: Path) -> Callable[[], Any]:
+        import torchfits
+
+        p = str(fixture_path(d, fixture))
+        return lambda: torchfits.read_header(p, 0)
+
+    def ap(d: Path, _t: Path) -> Callable[[], Any]:
+        from astropy.io import fits
+
+        p = fixture_path(d, fixture)
+        return lambda: fits.getheader(p, 0)
+
+    def fi(d: Path, _t: Path) -> Callable[[], Any]:
+        import fitsio
+
+        p = str(fixture_path(d, fixture))
+        return lambda: fitsio.read_header(p, ext=0)
+
+    return {"torchfits": tf, "astropy": ap, "fitsio": fi}
+
+
+def _loader(fixture: str, batch_size: int = 16) -> dict[str, Factory]:
+    """One epoch over a directory of stamps through a torch DataLoader."""
+
+    def _paths(d: Path) -> list[str]:
+        return sorted(str(p) for p in fixture_path(d, fixture).glob("*.fits"))
+
+    def _epoch(loader: Any) -> Callable[[], int]:
+        def call() -> int:
+            n = 0
+            for _batch in loader:
+                n += 1
+            return n
+
+        return call
+
+    def tf(d: Path, _t: Path) -> Callable[[], Any]:
+        from torch.utils.data import DataLoader
+        from torchfits.data import FitsImageDataset
+
+        ds = FitsImageDataset(_paths(d), hdu=0)
+        return _epoch(DataLoader(ds, batch_size=batch_size, num_workers=0))
+
+    def _peer(read: Callable[[str], np.ndarray]) -> Factory:
+        def factory(d: Path, _t: Path) -> Callable[[], Any]:
+            from torch.utils.data import DataLoader, Dataset
+
+            paths = _paths(d)
+
+            class _DS(Dataset):  # type: ignore[type-arg]
+                def __len__(self) -> int:
+                    return len(paths)
+
+                def __getitem__(self, i: int) -> Any:
+                    return _torch(read(paths[i]))[None]
+
+            return _epoch(DataLoader(_DS(), batch_size=batch_size, num_workers=0))
+
+        return factory
+
+    def _ap_read(p: str) -> np.ndarray:
+        from astropy.io import fits
+
+        return np.asarray(fits.getdata(p, 0))
+
+    def _fi_read(p: str) -> np.ndarray:
+        import fitsio
+
+        return fitsio.read(p, ext=0)
+
+    return {"torchfits": tf, "astropy": _peer(_ap_read), "fitsio": _peer(_fi_read)}
+
+
+# --------------------------------------------------------------------------
+# Registry
+# --------------------------------------------------------------------------
+
+G = ("gate", "standard")
+S = ("standard",)
+
+CASES: list[Case] = [
+    # image
+    Case(
+        "image_small_int16",
+        "image",
+        "read_full",
+        "img_small_i16",
+        _gen("img_small_i16", 0),
+        G,
+        "64x64 int16",
+    ),
+    Case(
+        "image_medium_float32",
+        "image",
+        "read_full",
+        "img_medium_f32",
+        _gen("img_medium_f32", 0),
+        S,
+        "1024x1024 float32",
+    ),
+    Case(
+        "image_large_float32",
+        "image",
+        "read_full",
+        "img_large_f32",
+        _gen("img_large_f32", 0),
+        G,
+        "2048x2048 float32 (16 MB)",
+    ),
+    Case(
+        "image_medium_uint8",
+        "image",
+        "read_full",
+        "img_medium_u8",
+        _gen("img_medium_u8", 0),
+        S,
+        "1024x1024 uint8",
+    ),
+    Case(
+        "image_cube_float32",
+        "image",
+        "read_full",
+        "img_cube_f32",
+        _gen("img_cube_f32", 0),
+        S,
+        "16x256x256 float32 cube",
+    ),
+    Case(
+        "image_scaled_int16",
+        "image",
+        "read_full",
+        "img_scaled_i16",
+        _gen("img_scaled_i16", 0),
+        G,
+        "1024x1024 int16, BSCALE/BZERO",
+    ),
+    Case(
+        "image_mef_ext5",
+        "image",
+        "read_full",
+        "mef_8x256",
+        _gen("mef_8x256", 5),
+        G,
+        "MEF, read extension 5 of 8",
+    ),
+    Case(
+        "image_write_float32",
+        "image",
+        "write",
+        "",
+        _write((1024, 1024), "float32", None),
+        S,
+        "write 1024x1024 float32",
+    ),
+    # cutout
+    Case(
+        "cutout_large_64",
+        "cutout",
+        "cutout",
+        "img_large_f32",
+        _cutout("img_large_f32", 0, (1000, 1000, 1064, 1064)),
+        G,
+        "64x64 cutout of 2048x2048 float32",
+    ),
+    Case(
+        "cutout_rice_100",
+        "cutout",
+        "cutout",
+        "comp_rice_i16",
+        _cutout("comp_rice_i16", 1, (100, 100, 200, 200)),
+        G,
+        "100x100 cutout of RICE 1024x1024 int16",
+    ),
+    # compressed
+    Case(
+        "compressed_rice_int16",
+        "compressed",
+        "read_full",
+        "comp_rice_i16",
+        _gen("comp_rice_i16", 1),
+        G,
+        "RICE_1 1024x1024 int16",
+    ),
+    Case(
+        "compressed_gzip2_int32",
+        "compressed",
+        "read_full",
+        "comp_gzip2_i32",
+        _gen("comp_gzip2_i32", 1),
+        G,
+        "GZIP_2 512x512 int32",
+    ),
+    Case(
+        "compressed_hcompress_int16",
+        "compressed",
+        "read_full",
+        "comp_hcompress_i16",
+        _gen("comp_hcompress_i16", 1),
+        S,
+        "HCOMPRESS_1 512x512 int16",
+    ),
+    Case(
+        "compressed_write_rice_int16",
+        "compressed",
+        "write",
+        "",
+        _write((1024, 1024), "int16", "RICE_1"),
+        G,
+        "write RICE_1 1024x1024 int16",
+    ),
+    Case(
+        "compressed_write_gzip2_int16",
+        "compressed",
+        "write",
+        "",
+        _write((512, 512), "int16", "GZIP_2"),
+        S,
+        "write GZIP_2 512x512 int16",
+    ),
+    # table
+    Case(
+        "table_small_read",
+        "table",
+        "read_full",
+        "table_1k",
+        _table("table_1k"),
+        G,
+        "1k rows x 8 cols",
+    ),
+    Case(
+        "table_large_read",
+        "table",
+        "read_full",
+        "table_200k",
+        _table("table_200k"),
+        G,
+        "200k rows x 8 cols",
+    ),
+    Case(
+        "table_large_projection",
+        "table",
+        "projection",
+        "table_200k",
+        _table("table_200k", columns=["RA", "MAG"]),
+        G,
+        "200k rows, 2 of 8 cols",
+    ),
+    Case(
+        "table_large_rows",
+        "table",
+        "row_slice",
+        "table_200k",
+        _table("table_200k", rows=(100_001, 1_000)),
+        G,
+        "1k-row window of 200k",
+    ),
+    Case(
+        "table_large_where",
+        "table",
+        "where",
+        "table_200k",
+        _table("table_200k", where=("MAG", ">", 25.0)),
+        G,
+        "where MAG > 25 (~8% keep) on 200k rows",
+    ),
+    Case(
+        "table_small_projection",
+        "table",
+        "projection",
+        "table_1k",
+        _table("table_1k", columns=["ID", "FLUX"]),
+        S,
+        "1k rows, 2 of 8 cols",
+    ),
+    # header
+    Case(
+        "header_300_cards",
+        "header",
+        "read_header",
+        "header_300",
+        _header("header_300"),
+        G,
+        "primary header, 300 cards",
+    ),
+    # loader
+    Case(
+        "loader_epoch_64",
+        "loader",
+        "epoch",
+        "stamps_64",
+        _loader("stamps_64"),
+        G,
+        "DataLoader epoch, 64 x 64x64 float32 files",
+    ),
+]
+
+
+def suite_cases(suite: str, case_filter: str = "") -> list[Case]:
+    import re
+
+    rx = re.compile(case_filter) if case_filter else None
+    out = [c for c in CASES if suite in c.suites]
+    if rx is not None:
+        out = [c for c in out if rx.search(c.case_id)]
+    return out
+
+
+def suite_names() -> list[str]:
+    return sorted({s for c in CASES for s in c.suites})

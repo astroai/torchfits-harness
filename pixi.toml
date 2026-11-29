@@ -76,6 +76,9 @@ bench-cfitsio-direct = "bash scripts/bench_cfitsio_direct.sh"
 bench-release-scorecard = "bash scripts/bench_release_scorecard.sh"
 bench-median-stack = "python benchmarks/bench_median_stack.py"
 bench-metadata = "python benchmarks/bench_metadata.py"
+# Interleaved, adaptive runs of torchfits subjects (separate venvs) and the
+# astropy/fitsio comparators; see docs/benchmarks.md#methodology.
+bench-ab = "python benchmarks/bench_ab.py"
 
 [pypi-dependencies]
 torchfits-harness = { path = ".", editable = true }
