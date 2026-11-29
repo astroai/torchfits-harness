@@ -107,7 +107,7 @@ awscli = ">=2"
 [feature.remote.tasks]
 bench-remote = "python -m benchmarks.remote.run"
 remote-servers = "python -m benchmarks.remote.servers"
-remote-test = "pytest tests/test_remote_servers.py -q"
+remote-test = "pytest tests/test_remote_servers.py tests/test_remote_lane.py -q"
 
 [environments]
 remote = ["remote"]

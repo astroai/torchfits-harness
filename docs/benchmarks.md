@@ -42,6 +42,7 @@ and FITS **table** I/O vs Astropy and fitsio across CPU and GPU hardware.
 | Reproduce numbers | [Reproducing](#reproducing) |
 | Every measured configuration | [Exhaustive benchmark results](#exhaustive-benchmark-results) |
 | Raw CSV | [Published CSVs](#published-csvs) |
+| Remote and cached fetching (HTTP, S3, VOSpace, `$PROJECT`) | [Remote lane](#remote-lane) |
 
 Published GPU/CPU numbers come from the multi-host benchmark runs
 (`exhaustive_mps_*`, `exhaustive_cpu_*`, `exhaustive_cuda_*`). Manual
@@ -206,6 +207,159 @@ Standard astronomical FITS stores unsigned 16-bit and 32-bit integers using sign
 `torchfits` fuses big-endian byte-swapping and `BZERO` offset calculations directly into vectorized SIMD loops within the C++ engine:
 - Eliminates secondary scalar normalization passes over memory.
 - Delivers up to $3\times$ speedups on large `uint16` and `uint32` image arrays compared to two-stage Python conversions.
+
+## Remote lane {#remote-lane}
+
+The remote lane (plan H10, torchfits §RC) times remote and cached reads:
+torchfits against the workflows people use instead (astropy + fsspec,
+`aws s3 cp` / `s5cmd` / `rclone` staging, `cp` / `rsync` to node-local disk,
+fitsio on a staged copy), from each source, cold and warm. It runs locally
+against servers it starts itself, so it needs no network and runs in CI, and
+the same cases run against real endpoints on CANFAR and HPC clusters.
+
+```bash
+pixi run -e remote subject /path/to/torchfits-*.whl  # the remote env has its own subject
+pixi run bench-remote                     # ci tier, wan profile, every case
+pixi run bench-remote --faults            # + the RC-7 fault matrix
+pixi run bench-remote --profile lan --filter '^http_'
+pixi run bench-remote --subject base=torchfits==1.3.3 --subject cand=dist/torchfits-*.whl
+pixi run bench-remote --list              # cases, arms, comparator versions
+pixi run remote-servers                   # just the servers, with export lines
+pixi run remote-test                      # server tests + the RC-7 invariant
+```
+
+`bench-remote` builds the dataset tier, starts the stack, runs the `remote`
+suite through `bench-ab` (interleaved rounds, adaptive CIs, the rules of
+[Noise, confidence intervals and verdicts](#noise-confidence-intervals-and-verdicts)),
+calls `bench-compare --peers` (torchfits against the fastest alternative per
+case) and writes `benchmarks_results/<run-id>/remote.md` with the verdicts,
+a per-arm table and the comparator versions. `results.csv`,
+`samples.csv.gz` and `verdicts.csv` are the usual bench-ab files;
+`metrics.csv` holds the per-call metrics below.
+
+### Local stack
+
+| Piece | What it does |
+|---|---|
+| `benchmarks/remote/httpserver.py` | HTTP/1.1 file server: Range (`a-b`, `a-`, `-n`; 206/416), `ETag`/`Last-Modified`, `If-Range`/`If-None-Match`/`If-Modified-Since`, `HEAD`, keep-alive, directory index. Counts requests, Range requests, body bytes and objects per path (`GET /__ctl/stats`). |
+| `benchmarks/remote/proxy.py` | TCP proxy in front of MinIO: the same profile (half the latency each way, one shared bandwidth bucket), byte and connection counters. S3 signatures pass through untouched. |
+| `benchmarks/remote/minio.py` | conda-forge `minio-server` on a free port with throwaway keys; the bucket is filled directly, not through the proxy. Test server only, never a torchfits dependency. |
+| `benchmarks/remote/datasets.py` | `ci` tier (~57 MB): 2048² float32 image, RICE 4096² int16 image (row tiles), 8-extension MEF, 400k-row × 8-column table, 128 64² stamps. `full` tier: 8192², 16384², 16 × 2048², 10M rows, 2048 stamps. |
+
+Network profiles (`--profile`): `lan` (0.5 ms, uncapped), `wan` (20 ms per
+request, 100 MB/s shared, the default), `slow` (60 ms, 20 MB/s), or
+`latency_ms=..,bandwidth_mbps=..`. Faults (`httpserver --fault`, or `POST
+/__ctl/faults`): `status` (5xx/429 with optional `Retry-After`), `truncate`
+(close after N body bytes while `Content-Length` promises more), `reset`
+(TCP RST after N bytes), `stall`, `ignore_range` (200 with the whole file);
+each matches a path regex, range or full requests, and fires N times.
+
+### Cases and metrics
+
+Cold arms empty every cache before each timed call (an untimed hook); warm
+arms fill it once. Each call also records, untimed: **net MB** (body bytes
+the server sent; through the proxy for S3), **requests** (HTTP) or new
+**connections** (S3), objects fetched, and the payload and item count, from
+which the report derives **MB/s** and **items/s**; the **cache hit rate** is
+1 − objects fetched / items (HTTP) or 1 − network bytes / payload (S3).
+Time to first byte is the `first_byte` case (read one header, cold); time to
+first batch is `first_batch` (the first 16 of 128 remote files through a
+`DataLoader`, cold).
+
+| case | operation | arms | task |
+|---|---|---|---|
+| `http_header_cold` | first_byte | torchfits, astropy_fsspec, fsspec, fitsio_staged | time to first header of a 16 MB image, cold |
+| `http_fetch_large_cold` | fetch | torchfits, fsspec, rclone | fetch one 16 MB image to local disk, cold |
+| `http_read_large_cold` | read_full | torchfits, astropy_fsspec, fitsio_staged | read a 16 MB image to a tensor, cold |
+| `http_read_large_warm` | read_full | torchfits, astropy_staged, fitsio_staged | read the 16 MB image again, warm cache / staged copy |
+| `http_mef_ext_cold` | read_full | torchfits, astropy_fsspec, fitsio_staged | read one extension of an 8 MB MEF, cold |
+| `http_cutout_plain_cold` | cutout | torchfits, astropy_fsspec, fitsio_staged | 256x256 cutout of an uncompressed 2048x2048 image, cold |
+| `http_cutout_rice_cold` | cutout | torchfits, astropy_fsspec, fitsio_staged | 256x256 cutout of a RICE 4096x4096 image, cold |
+| `http_cutout_rice_warm` | cutout | torchfits, astropy_staged, fitsio_staged | the RICE cutout again, warm cache / staged copy |
+| `http_table_rows_cold` | row_slice | torchfits, astropy_fsspec, fitsio_staged | 10k-row window of a 400k-row table, cold |
+| `http_table_columns_cold` | projection | torchfits, astropy_fsspec, fitsio_staged | 2 of 8 columns of a 400k-row table, cold |
+| `http_table_where_cold` | where | torchfits, astropy_fsspec, fitsio_staged | where MAG > 25.5 on a 400k-row table, cold |
+| `http_table_columns_warm` | projection | torchfits, astropy_staged, fitsio_staged | 2 of 8 columns, warm cache / staged copy |
+| `http_small_files_cold` | fetch_many | torchfits, fsspec, rclone | fetch 128 small files to local disk, cold |
+| `http_loader_first_batch_cold` | first_batch | torchfits, astropy_fsspec, fitsio_staged | DataLoader time to first batch (16 of 128 remote files), cold |
+| `http_loader_epoch_cold` | epoch | torchfits, astropy_fsspec, fitsio_staged | DataLoader epoch over 128 remote files, cold cache |
+| `http_loader_epoch_warm` | epoch | torchfits, astropy_staged, fitsio_staged | DataLoader epoch over 128 remote files, warm cache |
+| `s3_fetch_large_cold` | fetch | torchfits, s3fs, rclone, obstore, s5cmd, awscli | fetch one 16 MB object to local disk, cold |
+| `s3_read_large_cold` | read_full | torchfits, astropy_fsspec_s3, fitsio_staged | read a 16 MB image object to a tensor, cold |
+| `s3_cutout_rice_cold` | cutout | torchfits, astropy_fsspec_s3, fitsio_staged | 256x256 cutout of a RICE 4096x4096 object, cold |
+| `s3_table_columns_cold` | projection | torchfits, astropy_fsspec_s3, fitsio_staged | 2 of 8 columns of a 400k-row table object, cold |
+| `s3_small_files_cold` | fetch_many | torchfits, s3fs, rclone, obstore, s5cmd, awscli | fetch 128 small objects to local disk, cold |
+| `s3_loader_epoch_cold` | epoch | torchfits, astropy_fsspec_s3, fitsio_staged, s5cmd | DataLoader epoch over 128 objects, cold cache |
+| `s3_loader_epoch_warm` | epoch | torchfits, astropy_staged, fitsio_staged | DataLoader epoch over 128 objects, warm cache |
+| `vos_fetch_large_cold` | fetch | torchfits, vcp, vos_client | fetch one 16 MB image from VOSpace, cold |
+| `vos_small_files_cold` | fetch_many | torchfits, vcp, vos_client | fetch 128 small files from VOSpace, cold |
+| `fs_stage_small_files` | stage | torchfits, cp, rsync, shutil | stage a directory of 128 small files |
+| `fs_stage_large_files` | stage | torchfits, cp, rsync, shutil | stage a directory of 4 large files (~55 MB) |
+
+The `vos_*` cases run only where `TFH_REMOTE_VOS` names a VOSpace container
+(CANFAR); `fs_*` stage `TFH_REMOTE_DATA` into the worker's `TMPDIR` (set it to
+`$SLURM_TMPDIR` or `/scratch`). GPU idle fraction is the ML lane's (H9)
+metric, not measured here.
+
+### The torchfits arm
+
+Every case calls torchfits through `benchmarks/remote/tf_adapter.py`, so a
+new API is a change there, not in the cases. It feature-detects and skips
+with the plan item until an API exists:
+
+| Adapter call | Today (1.3.x) | When it lands |
+|---|---|---|
+| `fetch`, `fetch_many` | `data.resolve_local_path`, `data.remote.prefetch_urls` into a per-arm `cache_dir` | `torchfits.stage(sources, to=..., workers=...)` (RC-6) |
+| `stage_dir` | SKIPPED | `torchfits.stage(directory, to=...)` (RC-6) |
+| `read`, `read_header`, `read_subset`, `table.read_torch` on a URL | CFITSIO's network driver; `read_subset` uses HTTP Range for uncompressed 2-D images only | the same calls with partial remote reads (RC-5) |
+| `s3://` URLs | SKIPPED | object-store source (RC-1), detected when `torchfits.data.remote.is_remote_url("s3://…")` is true; endpoint and keys come from the standard `AWS_*` variables the stack exports |
+| cache counters | `cache.get_cache_stats()` (in-process only) | remote hits, bytes, TTFB (RC-8): numeric keys are copied into `metrics.csv` as `tf_*` |
+
+The SSRF guard refuses loopback URLs; the adapter lets `127.0.0.1` through
+in the benchmark process only. `TFH_TORCHFITS_S3=0` forces the S3 arms off.
+
+### Comparators
+
+| Arm | Workflow |
+|---|---|
+| `astropy_fsspec` / `astropy_fsspec_s3` | `fits.open(url, use_fsspec=True, lazy_load_hdus=True)`, `.section` for cutouts |
+| `fsspec` / `s3fs` | raw reads: `get_file`, one concurrent `get` for many files, `cat_file(0, 2880)` for a header |
+| `obstore` | the Rust `object_store` bindings proposed as torchfits' S3 backend: streamed `get`, 16 threads for many objects |
+| `s5cmd`, `awscli`, `rclone` | `s5cmd cp`, `aws s3 cp [--recursive]`, `rclone copyto`/`copy`/`copyurl` |
+| `fitsio_staged`, `astropy_staged` | stage with fsspec/s3fs (or `s5cmd` in `s3_loader_epoch_cold`), then read the local copy |
+| `cp`, `rsync`, `shutil` | `cp -r`, `rsync -a --whole-file`, `shutil.copytree` for `fs_*` |
+| `vcp`, `vos_client` | VOSpace CLI and Python client; not on conda-forge, installed on CANFAR only |
+
+An arm whose tool is missing is SKIPPED with what to install; nothing is
+dropped silently. `bench-remote --list` prints the inventory with versions.
+
+### Fault matrix (RC-7)
+
+`bench-remote --faults` arms each scenario of `benchmarks/remote/faults.py`
+on an unthrottled server, runs a torchfits `fetch` (into the cache) and a
+`read` (to a tensor), then repeats it as a user would. RC-7 wants transient
+faults (one 503, one 429, a truncated body, a reset, a stall past the
+timeout, a resume the server answers with 200) retried without the user and
+permanent ones (500 every time) surfaced as a typed error, and never a
+corrupt or partial cache entry. `pixi run remote-test` asserts the
+invariant (exact data or an exception, no corrupt final cache entry); the
+report records which scenarios already meet the retry half.
+
+### Real endpoints (CANFAR, HPC)
+
+`bench-remote --external` starts no servers: cases read `TFH_REMOTE_HTTP`
+(an HTTPS base URL holding the tier), `TFH_REMOTE_S3_BUCKET` with optional
+`TFH_REMOTE_S3_ENDPOINT` and `TFH_REMOTE_S3_PREFIX` (keys from the standard
+AWS chain), `TFH_REMOTE_VOS` (a `vos:` container) and the tier directory
+(`--data-dir`, for the manifest and the `fs_*` staging source). Unset
+sources are SKIPPED by name; network bytes are not counted. Recipes (stubs:
+not run by CI, and they launch nothing):
+
+| Script | Where | What |
+|---|---|---|
+| `scripts/remote_lane_upload.sh [ci\|full]` | anywhere with credentials | build the tier and copy it to `TFH_UPLOAD_S3` (e.g. CANFAR/Arbutus object storage), `TFH_UPLOAD_VOS`, `TFH_UPLOAD_FS` (`$PROJECT`, `/arc/projects/...`) |
+| `scripts/canfar_remote_lane.sh` | inside a CANFAR session | object storage, VOSpace (`vcp`, `vos`) and `/arc` → `/scratch` staging; worker scratch on `/scratch` |
+| `scripts/hpc_remote_lane.sbatch` | `sbatch` on a SLURM cluster | `$PROJECT` → `$SLURM_TMPDIR` staging (`fs_*`) and the site's S3 endpoint (`s3_*`); worker scratch on `$SLURM_TMPDIR` |
 
 ## Python & PyTorch Matrix Variance
 
