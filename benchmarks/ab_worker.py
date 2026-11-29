@@ -42,6 +42,15 @@ def _versions(libs: list[str]) -> dict[str, Any]:
     }
     for lib in libs:
         try:
+            from benchmarks.comparators import COMPARATORS
+            from benchmarks.comparators import version as comparator_version
+
+            if lib in COMPARATORS and lib not in ("astropy", "fitsio"):
+                out[lib] = comparator_version(lib)
+                continue
+        except Exception:
+            pass
+        try:
             from benchmarks.remote.tools import tool_version
 
             tv = tool_version(lib)

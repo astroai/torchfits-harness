@@ -196,6 +196,7 @@ FIXTURES: dict[str, Callable[[Path], None]] = {
     "img_medium_f32": _fx_image((1024, 1024), "float32", 2),
     "img_large_f32": _fx_image((2048, 2048), "float32", 5),
     "img_medium_u8": _fx_image((1024, 1024), "uint8", 6),
+    "img_medium_i16": _fx_image((1024, 1024), "int16", 8),
     "img_cube_f32": _fx_image((16, 256, 256), "float32", 7),
     "img_scaled_i16": _fx_scaled,
     "mef_8x256": _fx_mef,
@@ -251,6 +252,16 @@ def _table_torch(rec: Any) -> dict[str, Any]:
     return out
 
 
+def _cfitsio() -> Any:
+    """The CFITSIO-direct driver, or ``SkipArm`` when libcfitsio is missing."""
+    from benchmarks.comparators import require
+
+    require("cfitsio")
+    from benchmarks import cfitsio_ctypes
+
+    return cfitsio_ctypes
+
+
 def _gen(fixture: str, hdu: int) -> dict[str, Factory]:
     """Whole-HDU image read with each library, returning a tensor."""
 
@@ -277,7 +288,12 @@ def _gen(fixture: str, hdu: int) -> dict[str, Factory]:
         p = str(fixture_path(d, fixture))
         return lambda: _torch(fitsio.read(p, ext=hdu))
 
-    return {"torchfits": tf, "astropy": ap, "fitsio": fi}
+    def cf(d: Path, _t: Path) -> Callable[[], Any]:
+        cfitsio = _cfitsio()
+        p = str(fixture_path(d, fixture))
+        return lambda: _torch(cfitsio.read_image(p, hdu))
+
+    return {"torchfits": tf, "astropy": ap, "fitsio": fi, "cfitsio": cf}
 
 
 def _cutout(
@@ -313,7 +329,12 @@ def _cutout(
 
         return call
 
-    return {"torchfits": tf, "astropy": ap, "fitsio": fi}
+    def cf(d: Path, _t: Path) -> Callable[[], Any]:
+        cfitsio = _cfitsio()
+        p = str(fixture_path(d, fixture))
+        return lambda: _torch(cfitsio.read_section(p, hdu, box))
+
+    return {"torchfits": tf, "astropy": ap, "fitsio": fi, "cfitsio": cf}
 
 
 def _write(
@@ -358,7 +379,12 @@ def _write(
         kw = {"compress": compress} if compress else {}
         return lambda: fitsio.write(p, data, clobber=True, **kw)
 
-    return {"torchfits": tf, "astropy": ap, "fitsio": fi}
+    def cf(_d: Path, t: Path) -> Callable[[], Any]:
+        cfitsio = _cfitsio()
+        p = str(t / "cf_out.fits")
+        return lambda: cfitsio.write_image(p, data, compress)
+
+    return {"torchfits": tf, "astropy": ap, "fitsio": fi, "cfitsio": cf}
 
 
 def _table(
@@ -432,7 +458,25 @@ def _table(
 
         return call
 
-    return {"torchfits": tf, "astropy": ap, "fitsio": fi}
+    def cf(d: Path, _t: Path) -> Callable[[], Any]:
+        cfitsio = _cfitsio()
+        p = str(fixture_path(d, fixture))
+
+        def call() -> Any:
+            if where is not None:
+                col, op, val = where
+                # CFITSIO's own row filter (fffrow) picks the rows.
+                return _torch(cfitsio.read_where(p, 1, col, f"{col} {op} {val}"))
+            if columns is not None:
+                cols = cfitsio.read_columns(p, 1, columns)
+                return {c: _torch(v) for c, v in cols.items()}
+            if rows is not None:
+                return _table_torch(cfitsio.read_table(p, 1, rows[0], rows[1]))
+            return _table_torch(cfitsio.read_table(p, 1))
+
+        return call
+
+    return {"torchfits": tf, "astropy": ap, "fitsio": fi, "cfitsio": cf}
 
 
 def _header(fixture: str) -> dict[str, Factory]:
@@ -454,7 +498,13 @@ def _header(fixture: str) -> dict[str, Factory]:
         p = str(fixture_path(d, fixture))
         return lambda: fitsio.read_header(p, ext=0)
 
-    return {"torchfits": tf, "astropy": ap, "fitsio": fi}
+    def cf(d: Path, _t: Path) -> Callable[[], Any]:
+        # The raw card string (ffhdr2str): the floor any header parser builds on.
+        cfitsio = _cfitsio()
+        p = str(fixture_path(d, fixture))
+        return lambda: cfitsio.read_header(p, 0)
+
+    return {"torchfits": tf, "astropy": ap, "fitsio": fi, "cfitsio": cf}
 
 
 def _loader(fixture: str, batch_size: int = 16) -> dict[str, Factory]:
@@ -506,7 +556,162 @@ def _loader(fixture: str, batch_size: int = 16) -> dict[str, Factory]:
 
         return fitsio.read(p, ext=0)
 
-    return {"torchfits": tf, "astropy": _peer(_ap_read), "fitsio": _peer(_fi_read)}
+    def _cf_read(p: str) -> np.ndarray:
+        return _cfitsio().read_image(p, 0)
+
+    def cf(d: Path, t: Path) -> Callable[[], Any]:
+        _cfitsio()
+        return _peer(_cf_read)(d, t)
+
+    return {
+        "torchfits": tf,
+        "astropy": _peer(_ap_read),
+        "fitsio": _peer(_fi_read),
+        "cfitsio": cf,
+    }
+
+
+def _run(argv: list[str]) -> None:
+    import subprocess
+
+    r = subprocess.run(argv, capture_output=True)
+    if r.returncode != 0:
+        tail = (r.stderr or r.stdout).decode(errors="replace").strip()[-200:]
+        raise RuntimeError(f"{argv[0]} exited {r.returncode}: {tail}")
+
+
+def _tf_cli(*need: str) -> list[str]:
+    """``python -m torchfits.cli`` for this worker's subject.
+
+    ``need`` is a subcommand followed by flags its ``--help`` must list; a
+    subject without them (an older release) gets ``SkipArm``.
+    """
+    import subprocess
+    import sys
+
+    base = [sys.executable, "-m", "torchfits.cli"]
+    if need:
+        r = subprocess.run(base + [need[0], "--help"], capture_output=True, text=True)
+        missing = [f for f in need[1:] if f not in r.stdout]
+        if r.returncode != 0 or missing:
+            raise SkipArm(
+                f"this torchfits has no `{need[0]}` "
+                + (" ".join(missing) if missing else "subcommand")
+            )
+    return base
+
+
+def _out_hook(call: Callable[[], Any], out: Path) -> Callable[[], Any]:
+    """Remove ``out`` before every timed call (untimed), so tools that refuse
+    to overwrite start from the same state."""
+
+    def before() -> None:
+        out.unlink(missing_ok=True)
+
+    call.before = before  # type: ignore[attr-defined]
+    return call
+
+
+def _cli_compress(fixture: str) -> dict[str, Factory]:
+    """Tile-compress a whole file with RICE_1 from the command line."""
+
+    def tf(d: Path, t: Path) -> Callable[[], Any]:
+        cmd = _tf_cli("compress", "--algorithm")
+        src, out = fixture_path(d, fixture), t / "tf.fits.fz"
+        argv = cmd + ["compress", "--algorithm", "RICE_1", str(src), "-o", str(out)]
+        return _out_hook(lambda: _run(argv), out)
+
+    def fp(d: Path, t: Path) -> Callable[[], Any]:
+        from benchmarks.comparators import require
+
+        require("fpack")
+        src, out = fixture_path(d, fixture), t / "fp.fits.fz"
+        argv = ["fpack", "-r", "-O", str(out), str(src)]
+        return _out_hook(lambda: _run(argv), out)
+
+    return {"torchfits": tf, "fpack": fp}
+
+
+def _cli_decompress(fixture: str) -> dict[str, Factory]:
+    def tf(d: Path, t: Path) -> Callable[[], Any]:
+        cmd = _tf_cli("decompress")
+        src, out = fixture_path(d, fixture), t / "tf.fits"
+        argv = cmd + ["decompress", str(src), "-o", str(out)]
+        return _out_hook(lambda: _run(argv), out)
+
+    def fu(d: Path, t: Path) -> Callable[[], Any]:
+        from benchmarks.comparators import require
+
+        require("funpack")
+        src, out = fixture_path(d, fixture), t / "fu.fits"
+        argv = ["funpack", "-O", str(out), str(src)]
+        return _out_hook(lambda: _run(argv), out)
+
+    return {"torchfits": tf, "funpack": fu}
+
+
+def _cli_verify(fixture: str) -> dict[str, Factory]:
+    """Standard conformance check of a clean file (both must say OK)."""
+
+    def tf(d: Path, _t: Path) -> Callable[[], Any]:
+        cmd = _tf_cli("verify", "--strict")
+        argv = cmd + ["verify", "--strict", str(fixture_path(d, fixture))]
+        return lambda: _run(argv)
+
+    def fv(d: Path, _t: Path) -> Callable[[], Any]:
+        from benchmarks.comparators import require
+
+        require("fitsverify")
+        argv = ["fitsverify", "-q", str(fixture_path(d, fixture))]
+        return lambda: _run(argv)
+
+    return {"torchfits": tf, "fitsverify": fv}
+
+
+def _cli_cutout(fixture: str, box: tuple[int, int, int, int]) -> dict[str, Factory]:
+    x1, y1, x2, y2 = box
+
+    def tf(d: Path, t: Path) -> Callable[[], Any]:
+        cmd = _tf_cli("cutout", "--box")
+        out = t / "tf_cut.fits"
+        argv = cmd + [
+            "cutout",
+            str(fixture_path(d, fixture)),
+            "--box",
+            f"{x1},{y1},{x2},{y2}",
+            "-o",
+            str(out),
+        ]
+        return _out_hook(lambda: _run(argv), out)
+
+    def ic(d: Path, t: Path) -> Callable[[], Any]:
+        from benchmarks.comparators import require
+
+        require("imcopy")
+        out = t / "ic_cut.fits"
+        # CFITSIO image sections are 1-based and inclusive.
+        section = f"{fixture_path(d, fixture)}[{x1 + 1}:{x2},{y1 + 1}:{y2}]"
+        argv = ["imcopy", section, str(out)]
+        return _out_hook(lambda: _run(argv), out)
+
+    return {"torchfits": tf, "imcopy": ic}
+
+
+def _cli_header(fixture: str) -> dict[str, Factory]:
+    def tf(d: Path, _t: Path) -> Callable[[], Any]:
+        cmd = _tf_cli("header")
+        argv = cmd + ["header", str(fixture_path(d, fixture))]
+        return lambda: _run(argv)
+
+    def ap(d: Path, _t: Path) -> Callable[[], Any]:
+        import shutil
+
+        if shutil.which("fitsheader") is None:
+            raise SkipArm("astropy's fitsheader script is not on PATH")
+        argv = ["fitsheader", str(fixture_path(d, fixture))]
+        return lambda: _run(argv)
+
+    return {"torchfits": tf, "astropy": ap}
 
 
 # --------------------------------------------------------------------------
@@ -729,6 +934,53 @@ CASES: list[Case] = [
         _loader("stamps_64"),
         G,
         "DataLoader epoch, 64 x 64x64 float32 files",
+    ),
+    # cli: the torchfits command line against the CFITSIO tools (each arm is
+    # one process: interpreter or binary start-up is part of what users pay)
+    Case(
+        "cli_compress_rice",
+        "cli",
+        "compress",
+        "img_medium_i16",
+        _cli_compress("img_medium_i16"),
+        S,
+        "compress 1024x1024 int16 to RICE_1 (fpack)",
+    ),
+    Case(
+        "cli_decompress_rice",
+        "cli",
+        "decompress",
+        "comp_rice_i16",
+        _cli_decompress("comp_rice_i16"),
+        S,
+        "expand RICE_1 1024x1024 int16 (funpack)",
+    ),
+    Case(
+        "cli_verify_mef",
+        "cli",
+        "verify",
+        "mef_8x256",
+        _cli_verify("mef_8x256"),
+        S,
+        "standard conformance of a 9-HDU MEF (fitsverify)",
+    ),
+    Case(
+        "cli_cutout_large",
+        "cli",
+        "cutout",
+        "img_large_f32",
+        _cli_cutout("img_large_f32", (1000, 1000, 1256, 1256)),
+        S,
+        "256x256 cutout of 2048x2048 float32 to a file (imcopy)",
+    ),
+    Case(
+        "cli_header_300",
+        "cli",
+        "read_header",
+        "header_300",
+        _cli_header("header_300"),
+        S,
+        "print a 300-card header (astropy fitsheader)",
     ),
 ]
 

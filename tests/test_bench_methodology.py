@@ -236,5 +236,9 @@ def test_gate_suite_covers_every_domain_and_each_case_is_complete() -> None:
         assert need in covered, need
     assert len({c.case_id for c in CASES}) == len(CASES)
     for c in CASES:
-        assert {"torchfits", "astropy", "fitsio"} <= set(c.impls), c.case_id
+        # In-process cases run every library comparator; cli cases pair the
+        # torchfits command line with the tool it replaces (fpack, ...).
+        peers = {"astropy", "fitsio", "cfitsio"} if c.domain != "cli" else set()
+        assert {"torchfits"} | peers <= set(c.impls), c.case_id
+        assert len(c.impls) >= 2, c.case_id
         assert c.fixture == "" or c.fixture in FIXTURES, c.case_id

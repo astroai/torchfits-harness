@@ -84,7 +84,15 @@ AB_COLUMNS = [
     "host",
 ]
 
-PEER_LIBRARIES = ("astropy", "fitsio")
+PEER_LIBRARIES = (
+    "astropy",
+    "fitsio",
+    "cfitsio",
+    "fpack",
+    "funpack",
+    "fitsverify",
+    "imcopy",
+)
 
 
 def peer_libraries(case: Case) -> list[str]:
@@ -143,7 +151,9 @@ def ensure_subject(name: str, spec: str, subjects_dir: Path) -> Subject:
         info["source"] = f"pip:{spec}"
         venv = subjects_dir / f"{_slug(name)}-{_slug(spec)}"
         install = spec
-        cached = False
+        # An exact release (torchfits==1.2.3) never changes: reuse its venv.
+        pinned = re.fullmatch(r"torchfits==[0-9][0-9A-Za-z.+-]*", spec.strip())
+        cached = bool(pinned) and (venv / ".installed").exists()
     py = venv / "bin" / "python"
     if not py.exists():
         subprocess.run(
@@ -173,7 +183,8 @@ def ensure_subject(name: str, spec: str, subjects_dir: Path) -> Subject:
             ],
             check=True,
         )
-        if path.exists():
+        info.update(_match_torch(py, venv))
+        if path.exists() or re.fullmatch(r"torchfits==[0-9][0-9A-Za-z.+-]*", spec):
             (venv / ".installed").write_text(install + "\n")
     where = subprocess.run(
         [str(py), "-c", "import torchfits; print(torchfits.__file__)"],
@@ -187,6 +198,69 @@ def ensure_subject(name: str, spec: str, subjects_dir: Path) -> Subject:
             f"subject {name}: {py} imports torchfits from {where}, not from its venv"
         )
     return Subject(name, spec, str(py), info)
+
+
+#: Where a subject venv gets the torch its release was built for (CPU wheels).
+TORCH_INDEX = os.environ.get(
+    "TORCHFITS_BENCH_TORCH_INDEX", "https://download.pytorch.org/whl/cpu"
+)
+
+
+def _match_torch(py: Path, venv: Path) -> dict[str, Any]:
+    """Give a subject venv the torch its torchfits release requires.
+
+    Releases before 1.3 pin the torch minor they were compiled against (1.0
+    to 1.2: ``torch>=2.13,<2.14``) and refuse to import under another one.
+    When this env's torch does not satisfy the installed release's
+    ``Requires-Dist: torch``, the matching CPU wheel is installed into the
+    subject venv only (``--no-deps``; torch's pure-Python dependencies come
+    from this env), so this env's torch is untouched. ``meta.json`` records
+    which torch each subject ran with.
+    """
+    probe = (
+        "import importlib.metadata as m, json\n"
+        "req=[r for r in (m.requires('torchfits') or []) "
+        "if r.split(';')[0].strip().startswith('torch') and 'extra' not in r]\n"
+        "print(json.dumps([r.split(';')[0].strip() for r in req]))"
+    )
+    env = {**os.environ, "KMP_DUPLICATE_LIB_OK": "TRUE"}
+    reqs = json.loads(
+        subprocess.run(
+            [str(py), "-c", probe], check=True, capture_output=True, text=True, env=env
+        ).stdout
+    )
+    torch_req = next((r for r in reqs if re.match(r"torch\b(?!-)", r)), "")
+    if not torch_req:
+        return {}
+    from packaging.requirements import Requirement
+
+    req = Requirement(torch_req)
+    import importlib.metadata as md
+
+    have = md.version("torch").split("+")[0]
+    if req.specifier.contains(have, prereleases=True):
+        return {"torch_requirement": torch_req}
+    print(
+        f"[bench-ab] {venv.name}: needs {torch_req}, this env has torch {have}; "
+        f"installing the CPU wheel into the subject venv from {TORCH_INDEX}",
+        flush=True,
+    )
+    subprocess.run(
+        [
+            str(py),
+            "-m",
+            "pip",
+            "install",
+            "--no-deps",
+            "--quiet",
+            "--disable-pip-version-check",
+            "--index-url",
+            TORCH_INDEX,
+            f"torch{req.specifier}",
+        ],
+        check=True,
+    )
+    return {"torch_requirement": torch_req, "torch_installed_in_venv": True}
 
 
 def parse_subjects(values: list[str]) -> list[tuple[str, str]]:
@@ -426,8 +500,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--peers",
         action="store_true",
         help=(
-            "Also time the comparators (astropy and fitsio; the remote suite's "
-            "workflows) in one comparator worker"
+            "Also time the comparators (astropy, fitsio, CFITSIO direct and, "
+            "for the cli cases, fpack/funpack/fitsverify/imcopy; the remote "
+            "suite's workflows) in one comparator worker"
         ),
     )
     p.add_argument(
@@ -514,7 +589,15 @@ def main(argv: list[str] | None = None) -> int:
                 f"({hello['versions'].get('torchfits_file')})",
                 flush=True,
             )
+        from benchmarks.comparators import UNAVAILABLE
+
+        meta["comparators_unavailable"] = UNAVAILABLE
         if args.peers:
+            print(
+                "[bench-ab] comparators with no driver here: "
+                + ", ".join(sorted(UNAVAILABLE)),
+                flush=True,
+            )
             peer_libs = sorted({lib for c in cases for lib in peer_libraries(c)})
             workers[""] = Worker("peers", sys.executable, fixtures, peer_libs, log)
             meta["peers"] = workers[""].call(op="hello")["versions"]

@@ -53,8 +53,45 @@ does not refresh GPU cells.
 
 | Domain | torchfits API | Compared against |
 |---|---|---|
-| Tensor (IMAGE HDU) | `read` / `read_tensor` / `write` | `astropy.io.fits`, `fitsio` |
-| Table (dataframe) | `torchfits.table` | `astropy.io.fits`, `fitsio` |
+| Tensor (IMAGE HDU) | `read` / `read_tensor` / `write` | `astropy.io.fits`, `fitsio`, CFITSIO direct |
+| Table (dataframe) | `torchfits.table` | `astropy.io.fits`, `fitsio`, CFITSIO direct |
+| Command line | `torchfits compress`, `decompress`, `verify --strict`, `cutout`, `header` | `fpack`, `funpack`, `fitsverify`, `imcopy`, astropy `fitsheader` |
+| Earlier releases | every case | torchfits 1.0.0 … latest from PyPI |
+
+### Comparators (plan §H1) {#comparators}
+
+The 1.4.0 decision: comparators are what conda-forge or PyPI install into
+this environment. `pixi run comparators` prints the live table (versions,
+and why anything is missing on the host):
+
+| Comparator | Driver | Cases |
+|---|---|---|
+| astropy | `astropy.io.fits` in process; `fitsheader` for the CLI case | every in-process case, `cli_header_300` |
+| fitsio | in process | every in-process case |
+| CFITSIO direct | `benchmarks/cfitsio_ctypes.py`: the conda-forge `libcfitsio` called through `ctypes` (`ffopen`, `ffgpv`, `ffgsv`, `ffgtbb`, `ffgcv`, `fffrow`, `ffppr`...), no wrapper library: the raw ceiling | every in-process case (`cfitsio` arm); headers return the raw card string |
+| fpack / funpack | one process per call, like `torchfits compress`/`decompress` | `cli_compress_rice`, `cli_decompress_rice` |
+| fitsverify | one process per call, like `torchfits verify --strict` | `cli_verify_mef` |
+| imcopy (CFITSIO) | image section `file[x1:x2,y1:y2]` | `cli_cutout_large` |
+| torchfits releases | `bench-ab --subject r123=torchfits==1.2.3` | every case |
+
+Not available, and listed in every `bench-ab --peers` meta and scorecard
+rather than skipped silently: STILTS (not on conda-forge), nom.tam.fits
+(Maven only), CCfits (on conda-forge, but needs a C++ toolchain and is not in
+the decision; CFITSIO direct is the C ceiling it would measure), EleFits,
+the Rust `fitsio`/`fitsrs` crates and FITSIO.jl.
+
+The `cli` cases time whole processes on both sides: interpreter start-up and
+`import torchfits` are what a shell user pays, so they count.
+
+**Earlier releases.** `bench-ab --subject NAME=torchfits==X.Y.Z` installs that
+release from PyPI into its own venv under `<output-dir>/_subjects/`
+(`--system-site-packages` over this env, `pip --no-deps`); an exact pin is
+installed once and reused. Releases 1.0–1.2 were built against torch 2.13
+and refuse to import under another minor: when the release's
+`Requires-Dist: torch` excludes this env's torch, the matching CPU wheel is
+installed into that venv only, from `TORCHFITS_BENCH_TORCH_INDEX` (default
+`https://download.pytorch.org/whl/cpu`), and `meta.json` records it. A case a
+release has no API for is `SKIPPED` with the reason.
 
 ## Methodology
 
