@@ -83,6 +83,10 @@ bench-ab = "python benchmarks/bench_ab.py"
 bench-compare = "python scripts/bench_compare.py"
 bench-noise-floor = "python scripts/bench_noise_floor.py"
 bench-gate = "python scripts/bench_gate.py"
+# Scorecard (docs/benchmarks.md#scorecard): quick profile by default; the
+# full profile (`pixi run scorecard --profile full --release torchfits==X`)
+# is the one to publish, on a quiet host.
+scorecard = "python scripts/scorecard.py"
 # Comparators (docs/benchmarks.md#comparators): available, missing, unavailable.
 comparators = "python -m benchmarks.comparators"
 

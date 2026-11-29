@@ -215,6 +215,38 @@ gate:
     baseline: torchfits  # latest PyPI release
 ```
 
+### Scorecard {#scorecard}
+
+`pixi run scorecard` (plan §H5) runs `bench-ab --peers` for the installed
+torchfits (or `--candidate <wheel|spec>`), every available comparator and any
+`--release torchfits==X.Y.Z`, then writes `<run>/scorecard.md` (and
+`--markdown FILE`), ready to paste into torchfits' `docs/benchmarks.md`:
+
+- **Summary and per case**: torchfits against the fastest comparator, with
+  the ratio, its 95 % CI paired by round, the noise floor used and the
+  verdict (rules above; floor: the gate's same-session floors × 1.5, never
+  below 5 %);
+- **Per comparator**: win / tie / loss and geomean ratio against each of
+  astropy, fitsio, CFITSIO direct, fpack, funpack, fitsverify, imcopy;
+- **Earlier releases**: the candidate against each release, regressions
+  listed;
+- **Deficits**: every loss against any comparator, with the measured cause
+  and accepted reason from `benchmarks/baselines/deficit_causes.json` (key
+  `case_id` or `case_id:comparator`; "cause not measured yet" otherwise);
+- arms that did not run (with the reason) and the comparators with no driver.
+
+| Profile | Cases | Budget | Use |
+|---|---|---|---|
+| `quick` (default) | `gate` suite | 1.5 s per case, CI target ±5 % | proves the pipeline; shared machines |
+| `full` | `standard` suite (adds dtypes, writes and the `cli` cases) | 8 s per case, ±2 % | the run to publish, on a quiet host |
+
+```bash
+pixi run scorecard                                   # quick
+pixi run scorecard --profile full --release torchfits==1.3.3 --release torchfits==1.2.3
+pixi run scorecard --run benchmarks_results/<run-id>  # re-render, no timing
+pixi run scorecard -- --threads 1                    # extra bench-ab arguments
+```
+
 ### Disk to GPU
 
 True **disk→GPU** (GPUDirect Storage / cuFile, or a CFITSIO path that never

@@ -242,3 +242,53 @@ def test_gate_suite_covers_every_domain_and_each_case_is_complete() -> None:
         assert {"torchfits"} | peers <= set(c.impls), c.case_id
         assert len(c.impls) >= 2, c.case_id
         assert c.fixture == "" or c.fixture in FIXTURES, c.case_id
+
+
+def test_scorecard_scores_cases_comparators_releases_and_deficits(
+    tmp_path: Path,
+) -> None:
+    """H5: one page with per-case verdicts, per-comparator counts, releases."""
+    spec = importlib.util.spec_from_file_location(
+        "scorecard", ROOT / "scripts" / "scorecard.py"
+    )
+    assert spec and spec.loader
+    sc = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = sc
+    spec.loader.exec_module(sc)
+
+    rng = np.random.default_rng(5)
+
+    def arm(scale: float) -> np.ndarray:
+        return scale * rng.lognormal(np.log(1e-3), 0.02, 240)
+
+    run = _write_run(
+        tmp_path,
+        "sc",
+        {
+            ("candidate", "torchfits"): {
+                "fast": arm(0.5),
+                "even": arm(1.0),
+                "slow": arm(3.0),
+            },
+            ("r1.3.3", "torchfits"): {
+                "fast": arm(0.5),
+                "even": arm(1.0),
+                "slow": arm(1.0),
+            },
+            ("", "astropy"): {"fast": arm(2.0), "even": arm(1.0), "slow": arm(4.0)},
+            ("", "cfitsio"): {"fast": arm(1.0), "even": arm(1.01), "slow": arm(1.0)},
+        },
+    )
+    args = sc._parse_args(
+        ["--run", str(run), "--noise-floor", str(tmp_path / "none.csv")]
+    )
+    md = sc.render(run, args)
+    assert "## Per comparator" in md and "## Per case" in md
+    assert "**1 win, 1 tie, 1 loss**" in md
+    # astropy: fast and slow are wins, even is a tie; cfitsio: one of each.
+    assert "| astropy | 3 | 2 | 1 | 0 | 0 |" in md
+    assert "| cfitsio | 3 | 1 | 1 | 1 | 0 |" in md
+    # The release lost nothing on fast/even but 'slow' regressed 3x.
+    assert "| r1.3.3 |" in md and "Regressions beyond the noise floor" in md
+    assert "| slow | cfitsio |" in md  # the deficit list names the comparator
+    assert "STILTS" in md  # unavailable comparators are listed
