@@ -320,3 +320,36 @@ def test_where_columns_from_ast_lists_each_column_once() -> None:
     assert where.where_columns_from_ast(tree) == ["A", "B"]
     with pytest.raises(ValueError):
         where.where_columns_from_ast(("nonsense",))
+
+
+def test_staging_namespace_types(tmp_path) -> None:
+    """``torchfits.staging``: ``stage()`` returns a ``StageResult`` (the local
+    paths, in source order) and reports each source as a ``StageProgress``,
+    a ``torchfits.Progress`` carrying that source's details; ``cleanup()``
+    removes what the call fetched, and a second call is all cache hits."""
+    from torchfits.staging import StageProgress, StageResult, stage
+
+    sources = []
+    for i in range(3):
+        path = tmp_path / "src" / f"f{i}.fits"
+        path.parent.mkdir(exist_ok=True)
+        torchfits.write(str(path), torch.full((4, 4), float(i)), overwrite=True)
+        sources.append(str(path))
+    events: list[StageProgress] = []
+    result = stage(sources, tmp_path / "staged", progress=events.append, cleanup=True)
+    assert isinstance(result, StageResult)
+    assert len(result.paths) == 3 and list(result) == result.paths
+    for i, local in enumerate(result.paths):
+        assert torch.equal(torchfits.read(local), torch.full((4, 4), float(i)))
+    assert all(isinstance(e, StageProgress) for e in events)
+    assert all(isinstance(e, torchfits.Progress) for e in events)
+    assert [e.done for e in events] == [1, 2, 3] and events[-1].total == 3
+    assert {e.unit for e in events} == {"sources"}
+    assert sorted(e.source for e in events) == sorted(sources)
+    assert all(e.fetched and e.error is None for e in events)
+
+    again: list[StageProgress] = []
+    stage(sources, tmp_path / "staged", progress=again.append)
+    assert [e.fetched for e in again] == [False, False, False]
+    result.cleanup()
+    assert not any(Path(p).exists() for p in result.paths)

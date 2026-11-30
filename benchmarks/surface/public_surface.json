@@ -1126,6 +1126,26 @@
       "kind": "function"
     },
     {
+      "path": "torchfits.staging.StageProgress",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.staging.StageResult",
+      "kind": "class"
+    },
+    {
+      "path": "torchfits.staging.StageResult.cleanup",
+      "kind": "method"
+    },
+    {
+      "path": "torchfits.staging.StageResult.paths",
+      "kind": "property"
+    },
+    {
+      "path": "torchfits.staging.stage",
+      "kind": "function"
+    },
+    {
       "path": "torchfits.table.FITSPolarsFrame",
       "kind": "class"
     },
