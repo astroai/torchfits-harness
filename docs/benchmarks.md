@@ -9,7 +9,9 @@
 > torchfits forms; drop the `-e` flag here. This repo does not compile
 > torchfits or vendor CFITSIO.
 
-> **Headline (torchfits 1.4.0 release candidate, scorecard run
+> **Headline (torchfits 1.4.0 development tree before rc1 -- torchfits
+> `main` at 986b00d, which still carried the version string, so the
+> candidate is reported as torchfits 1.3.3 on the page; scorecard run
 > `final-1.4.0`, full profile, Linux x86_64, 2026-11-29):** 28 cases scored against the fastest comparator: **20 win, 3 tie, 5 loss**; geomean ratio 0.880.
 > Every in-process case is a win or a tie against astropy, fitsio and CFITSIO
 > direct, except one accepted loss (`header_300_cards`: the CFITSIO arm
@@ -17,7 +19,9 @@
 > CLI invocations against C binaries (fpack, funpack, imcopy, fitsverify),
 > where the Python process floor (~0.13 s) dominates. No case regressed against
 > torchfits 1.3.3. Full page: [1.4.0 scorecard](assets/bench/final-1.4.0/scorecard.md);
-> CSVs and metadata beside it. GPU (CANFAR) and macOS lanes are still to run.
+> CSVs and metadata beside it. GPU (CANFAR) and macOS lanes are still to run,
+> and the run predates the rc1 work of 2026-11-30: re-run it on the final
+> release candidate.
 
 > **Headline (1.2.0rc1, lab profile, mmap on and off;
 > git-mirrored `exhaustive_cpu_20261007_203905`,

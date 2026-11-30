@@ -38,8 +38,15 @@ def test_benchmark_run_ids_match_published_assets() -> None:
         f"docs/benchmarks.md cites run IDs with nothing published under "
         f"docs/assets/bench/: {missing}"
     )
-    # Named runs (`final-1.4.0`) are cited by linking their directory.
-    linked = set(re.findall(r"assets/bench/([^/)\s]+)/", doc))
+    # Every file the page links or names under docs/assets/bench/ must exist
+    # (a placeholder such as `<run-id>` is neither); named runs
+    # (`final-1.4.0`) are cited by linking a file in their directory.
+    links = re.findall(r"\]\((assets/bench/[^)\s]+)\)", doc)
+    links += re.findall(r"`docs/(assets/bench/[\w.-]+/[^`\s]+)`", doc)
+    assert links, "the page links no published benchmark file; vacuous"
+    broken = sorted(link for link in links if not (ROOT / "docs" / link).exists())
+    assert not broken, f"docs/benchmarks.md links files that do not exist: {broken}"
+    linked = {link.split("/")[2] for link in links}
     orphan = sorted(
         name
         for name in published
@@ -49,6 +56,29 @@ def test_benchmark_run_ids_match_published_assets() -> None:
         f"docs/assets/bench/ holds run data the benchmarks page never cites: "
         f"{orphan} -- either cite them or drop the directories"
     )
+
+
+def test_headline_names_the_version_a_named_run_measured() -> None:
+    """A named scorecard run records the version its candidate reported
+    (`meta.json`); the headline citing it must say so. `final-1.4.0` was
+    headlined as the 1.4.0 release candidate while its candidate -- the
+    pre-rc1 tree -- reported 1.3.3, and its page says "Candidate: torchfits
+    1.3.3"."""
+    import json
+
+    doc = (ROOT / "docs" / "benchmarks.md").read_text(encoding="utf-8")
+    headline = _headline(doc)
+    named = sorted(set(re.findall(r"\]\(assets/bench/([^/)\s]+)/scorecard\.md\)", doc)))
+    assert named, "no named scorecard run is linked; this check is vacuous"
+    for run in named:
+        meta = json.loads(
+            (ROOT / "docs" / "assets" / "bench" / run / "meta.json").read_text()
+        )
+        version = meta["subjects"]["candidate"]["torchfits"]
+        assert f"candidate is reported as torchfits {version}" in headline, (
+            f"the headline cites run {run}, whose candidate reported torchfits "
+            f"{version}, without saying so"
+        )
 
 
 def test_bench_report_workflow_publishes_the_csvs_it_cites() -> None:
