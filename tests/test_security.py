@@ -131,6 +131,15 @@ def test_security_cve_cfitsio_command_injection(filename, tmp_path, monkeypatch,
         with pytest.raises((RuntimeError, OSError)) as excinfo:
             call(filename)
         chain = _exception_chain(excinfo.value)
+        if "unsupported URL scheme" in str(excinfo.value):
+            # torchfits 1.4 refuses a scheme it does not read (``sh://``) at
+            # the Python URL gate, before any native code sees the name: a
+            # stronger refusal than the native guard's. Nothing was opened.
+            assert all(
+                "unsupported URL scheme" in str(exc) or "Security Error" in str(exc)
+                for exc in chain
+            ), f"{label}: {filename!r} reached an open: {chain!r}"
+            continue
         if "Security Error" not in str(excinfo.value):
             # The only other allowed outcome is the missing-file report: either
             # raised from the native guard's rejection, or (open/HDUList and
@@ -154,7 +163,11 @@ def test_security_cve_cfitsio_command_injection(filename, tmp_path, monkeypatch,
     literal.write_bytes((work / "ok.fits").read_bytes())
     original = literal.read_bytes()
     for label, call in _INJECTION_READERS.items():
-        with pytest.raises((RuntimeError, OSError), match="Security Error"):
+        # The native guard, or the Python URL gate for a scheme torchfits
+        # does not read (sh://): both refuse before anything is opened.
+        with pytest.raises(
+            (RuntimeError, OSError), match="Security Error|unsupported URL scheme"
+        ):
             call(filename)
     with pytest.raises(RuntimeError, match="Security Error"):
         native.open_fits_file(filename, "r")
@@ -272,6 +285,7 @@ def test_native_path_entry_points_reject_command_injection(
         entry(filename, *_PATH_FIRST_GUARD_ARGS[name])
 
     assert os.listdir(tmp_path) == [], f"{name} created a file for a rejected filename"
+
 
 def test_forced_overwrite_prefix_allowed():
     """Leading '!' is valid CFITSIO overwrite syntax and must not bypass pipe checks."""
