@@ -1,4 +1,5 @@
 """Published benchmark pages moved here from torchfits."""
+
 from __future__ import annotations
 
 import csv
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Reads only this repository; runs without a torchfits subject.
 pytestmark = pytest.mark.independent
+
 
 def test_benchmark_run_ids_match_published_assets() -> None:
     """Every run ID the benchmarks page cites must have published CSVs.
@@ -36,8 +38,12 @@ def test_benchmark_run_ids_match_published_assets() -> None:
         f"docs/benchmarks.md cites run IDs with nothing published under "
         f"docs/assets/bench/: {missing}"
     )
+    # Named runs (`final-1.4.0`) are cited by linking their directory.
+    linked = set(re.findall(r"assets/bench/([^/)\s]+)/", doc))
     orphan = sorted(
-        name for name in published if not any(name.endswith(i) for i in cited)
+        name
+        for name in published
+        if name not in linked and not any(name.endswith(i) for i in cited)
     )
     assert not orphan, (
         f"docs/assets/bench/ holds run data the benchmarks page never cites: "
