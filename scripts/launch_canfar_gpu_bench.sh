@@ -12,6 +12,11 @@ cd "$ROOT_DIR"
 GIT_REF="${TORCHFITS_GIT_REF:-main}"
 MODE="${TORCHFITS_BENCH_MODE:-exhaustive}"
 case "${MODE}" in
+  pack)
+    # Every GPU workload in one session (scripts/canfar_gpu_pack.sh).
+    DEFAULT_RUN_ID="gpu_pack_$(date -u +%Y%m%d_%H%M%S)"
+    DEFAULT_GPU=1
+    ;;
   exhaustive-cpu)
     DEFAULT_RUN_ID="exhaustive_cpu_$(date -u +%Y%m%d_%H%M%S)"
     # Omit --gpu (do not pass --gpu 0 — Skaha rejects zero). CPU-only scorecard
@@ -47,7 +52,11 @@ NAME="${TORCHFITS_CANFAR_NAME:-torchfits-gpu-${SAFE_TAG}}"
 REPO_URL="${TORCHFITS_GIT_URL:-https://github.com/astroai/torchfits-harness.git}"
 LOCAL_OUT="${ROOT_DIR}/benchmarks_results/canfar_${RUN_ID}"
 POLL_SECS="${TORCHFITS_CANFAR_POLL_SECS:-30}"
-MAX_WAIT_SECS="${TORCHFITS_CANFAR_MAX_WAIT_SECS:-14400}"
+if [[ "${MODE}" == "pack" ]]; then
+  MAX_WAIT_SECS="${TORCHFITS_CANFAR_MAX_WAIT_SECS:-43200}"
+else
+  MAX_WAIT_SECS="${TORCHFITS_CANFAR_MAX_WAIT_SECS:-14400}"
+fi
 CLONE_DIR="/scratch/torchfits-harness"
 VOS_DEST="${TORCHFITS_VOS_DEST:-vos:sfabbro/torchfits-gpu-bench/${RUN_ID}}"
 
@@ -108,6 +117,7 @@ else
     --env "TORCHFITS_BENCH_CU_FLAVOR=${TORCHFITS_BENCH_CU_FLAVOR:-cu130}"
     --env "TORCHFITS_BENCH_WHEELS=${TORCHFITS_BENCH_WHEELS:-vos:sfabbro/torchfits-gpu-bench/wheels}"
     --env "TORCHFITS_WHEEL=${TORCHFITS_WHEEL:-}"
+    --env "TORCHFITS_REF=${TORCHFITS_REF:-main}"
     --env "TORCH_NUM_THREADS=${TORCH_NUM_THREADS:-${CPU}}"
     --env "OMP_NUM_THREADS=${OMP_NUM_THREADS:-${CPU}}"
   )
@@ -193,6 +203,7 @@ if [[ "${TORCHFITS_CANFAR_FOREGROUND:-0}" != "1" && -z "${TORCHFITS_CANFAR_POLLE
     echo "export TORCHFITS_BENCH_CU_FLAVOR=$(printf %q "${TORCHFITS_BENCH_CU_FLAVOR:-cu130}")"
     echo "export TORCHFITS_BENCH_WHEELS=$(printf %q "${TORCHFITS_BENCH_WHEELS:-vos:sfabbro/torchfits-gpu-bench/wheels}")"
     echo "export TORCHFITS_WHEEL=$(printf %q "${TORCHFITS_WHEEL:-}")"
+    echo "export TORCHFITS_REF=$(printf %q "${TORCHFITS_REF:-main}")"
     echo "export TORCHFITS_CANFAR_POLL_SECS=$(printf %q "${POLL_SECS}")"
     echo "export TORCHFITS_CANFAR_MAX_WAIT_SECS=$(printf %q "${MAX_WAIT_SECS}")"
     echo "export TORCHFITS_CANFAR_EXISTING_SESSION=$(printf %q "${SESSION_ID}")"

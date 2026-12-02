@@ -138,11 +138,14 @@ PY
 # A torchfits checkout is needed by three things that deliberately live outside
 # the wheel: the vendored CFITSIO the oracle compiles against, the example
 # gallery, and the real-data tests. It is not the subject - the wheel is.
-TF_DIR="${TORCHFITS_SOURCE:-${DATA_ROOT}/src/torchfits}"
+# One directory per ref: the data root outlives sessions, and a checkout left
+# at another ref must never supply this run's examples or tests.
+TF_REF="${TORCHFITS_REF:-main}"
+TF_DIR="${TORCHFITS_SOURCE:-${DATA_ROOT}/src/torchfits-${TF_REF//\//-}}"
 if [[ ! -f "${TF_DIR}/pyproject.toml" ]]; then
   mkdir -p "$(dirname "$TF_DIR")"
-  echo "--- cloning torchfits ${TORCHFITS_REF:-main} into ${TF_DIR}"
-  git clone --depth 1 --branch "${TORCHFITS_REF:-main}" \
+  echo "--- cloning torchfits ${TF_REF} into ${TF_DIR}"
+  git clone --depth 1 --branch "${TF_REF}" \
     https://github.com/astroai/torchfits.git "$TF_DIR" \
     > "${LOG_DIR}/clone-torchfits.log" 2>&1 || {
     tail -10 "${LOG_DIR}/clone-torchfits.log"

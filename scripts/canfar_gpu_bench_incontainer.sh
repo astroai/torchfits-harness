@@ -77,7 +77,23 @@ fi
 pixi run --as-is dev
 pixi run --as-is python -c "import torch, torchfits; print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), 'torchfits', torchfits.__version__)"
 
+# Persistent on-cluster archive under /arc (survives session delete; scratch does not).
+if [[ -z "${TORCHFITS_ARC_DEST:-}" ]]; then
+  if [[ -n "${USER:-}" && -d "/arc/home/${USER}" ]]; then
+    TORCHFITS_ARC_DEST="/arc/home/${USER}/torchfits-gpu-bench/${TORCHFITS_BENCH_RUN_ID}"
+  elif [[ -n "${HOME:-}" && -d "${HOME}" && "${HOME}" == /arc/* ]]; then
+    TORCHFITS_ARC_DEST="${HOME}/torchfits-gpu-bench/${TORCHFITS_BENCH_RUN_ID}"
+  fi
+fi
+
+MODE_RC=0
 case "${TORCHFITS_BENCH_MODE}" in
+  pack)
+    # Every GPU workload in this one session (scripts/canfar_gpu_pack.sh). It
+    # archives each step as it ends; a failed step still archives the rest.
+    bash scripts/canfar_gpu_pack.sh "benchmarks_results/${TORCHFITS_BENCH_RUN_ID}" \
+      "${TORCHFITS_ARC_DEST:-}" || MODE_RC=$?
+    ;;
   exhaustive-cpu)
     export TORCH_NUM_THREADS="${TORCH_NUM_THREADS:-8}"
     export OMP_NUM_THREADS="${OMP_NUM_THREADS:-8}"
@@ -124,14 +140,6 @@ VOS_URI=""
 if [[ -d "${BENCH_OUT}" ]]; then
   cp -a "${BENCH_OUT}" "${RUN_DIR}/benchmarks_results"
 
-  # Persistent on-cluster archive under /arc (survives session delete; scratch does not).
-  if [[ -z "${TORCHFITS_ARC_DEST:-}" ]]; then
-    if [[ -n "${USER:-}" && -d "/arc/home/${USER}" ]]; then
-      TORCHFITS_ARC_DEST="/arc/home/${USER}/torchfits-gpu-bench/${TORCHFITS_BENCH_RUN_ID}"
-    elif [[ -n "${HOME:-}" && -d "${HOME}" && "${HOME}" == /arc/* ]]; then
-      TORCHFITS_ARC_DEST="${HOME}/torchfits-gpu-bench/${TORCHFITS_BENCH_RUN_ID}"
-    fi
-  fi
   if [[ -n "${TORCHFITS_ARC_DEST:-}" ]]; then
     echo "archiving bench CSVs to ${TORCHFITS_ARC_DEST}"
     mkdir -p "$(dirname "${TORCHFITS_ARC_DEST}")"
@@ -184,3 +192,4 @@ if [[ -d "${BENCH_OUT}" && "${PERSISTED}" -ne 1 ]]; then
 fi
 
 echo "=== done; scratch=${RUN_DIR} arc=${ARC_URI:-none} vos=${VOS_URI:-none} ==="
+exit "${MODE_RC}"

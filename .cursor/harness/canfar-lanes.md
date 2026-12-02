@@ -61,6 +61,27 @@ the fetch should be paid once.
 | cfitsio-direct | `oyaoje9y` | 35 |
 | bench-gpu (H100 NVL, `cuda True`) | `xou7sx5m` | 326 |
 
+## GPU pack (one session, every GPU workload)
+
+GPU slices are few (40 GB MIG instances), so a release's GPU work runs in one
+session: `TORCHFITS_BENCH_MODE=pack bash scripts/launch_canfar_gpu_bench.sh`
+(`scripts/canfar_gpu_pack.sh`). Set `TORCHFITS_WHEEL` (the release's
+manylinux x86_64 wheel), `TORCHFITS_REF` (its tag: the CUDA tests and the
+training-loop example come from that checkout) and
+`TORCHFITS_GIT_URL=https://github.com/sfabbro/torchfits-harness.git` until
+the harness PR is merged. Order: the torchfits CUDA test files and the
+harness device smoke (untimed, overlapping the ~8 GB CFHT download), then the
+timed benches one at a time: transports, `bench_training_loop --size gpu`,
+the exhaustive CUDA matrix, the ML loader, the four CFHT benches, GPU memory.
+Each step is copied to `/arc/home/<user>/torchfits-gpu-bench/<run id>/` when
+it ends; `pack_summary.txt` has one line per step and `gpu_samples.csv` the
+10 s GPU timeline. `TORCHFITS_PACK_STEPS=a,b` runs a subset.
+
+- Never run two timed benches at once on a slice, or while the download
+  runs: they perturb each other's timings.
+- The scorecard is CPU work and runs in a CPU session (`noise-floor` then
+  `scorecard` lanes), not on the GPU slice.
+
 ## Rules
 
 - A skipped oracle test is a failure: the `corpus` lane builds zlib and vendors CFITSIO, and fails if the oracle cannot be built.
