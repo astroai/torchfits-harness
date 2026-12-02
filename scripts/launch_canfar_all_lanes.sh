@@ -3,8 +3,9 @@
 # gates and benchmarks, optionally one GPU session for the device lanes.
 #
 # Each session clones this repository into /scratch, runs
-# scripts/canfar_all_lanes_incontainer.sh, and leaves its per-lane logs and CSVs
-# under /scratch/torchfits-harness/<run id>/ on the scratch volume.
+# scripts/canfar_all_lanes_incontainer.sh, and copies its per-lane logs and
+# CSVs to /arc/home/<user>/torchfits-harness-lanes/<run id>-<tag>/; the
+# launcher fetches them into benchmarks_results/canfar_<run id>/.
 #
 # Usage:
 #   bash scripts/launch_canfar_all_lanes.sh                      # CPU lanes
@@ -22,6 +23,7 @@
 #   TORCHFITS_LANE_SECS      per-lane wall-clock cap               [1800]
 #   TORCHFITS_SCORECARD_RELEASE  release the scorecard compares with [torchfits==1.3.3]
 #   TORCHFITS_REF            torchfits checkout ref               [main]
+#   TORCHFITS_VOS_USER       CANFAR user whose /arc home holds the results [sfabbro]
 #   TORCHFITS_ALL_CPU/_MEMORY/_MAX_WAIT_SECS/_IMAGE
 set -euo pipefail
 
@@ -50,6 +52,7 @@ GPU_CPU="${TORCHFITS_ALL_GPU_CPU:-8}"
 GPU_MEMORY="${TORCHFITS_ALL_GPU_MEMORY:-48}"
 MAX_WAIT="${TORCHFITS_ALL_MAX_WAIT_SECS:-10800}"
 POLL="${TORCHFITS_ALL_POLL_SECS:-30}"
+VOS_USER="${TORCHFITS_VOS_USER:-sfabbro}"
 RUN_ID="${TORCHFITS_ALL_RUN_ID:-lanes_$(date -u +%Y%m%d_%H%M%S)}"
 
 if [[ -n "$COLLECT_DIR" ]]; then
@@ -152,6 +155,13 @@ for dir in "$OUT"/*/; do
     sleep "$POLL"
   done
   canfar logs "$session_id" > "${dir}/canfar_logs.txt" 2>&1 || true
+  # The session copied its run directory to /arc (its /scratch is gone).
+  vos_run="vos:${VOS_USER}/torchfits-harness-lanes/${RUN_ID}-${tag}"
+  if command -v vcp >/dev/null && vcp -r "$vos_run" "${dir}/" > "${dir}/fetch.log" 2>&1; then
+    echo "   ${tag}: results in ${dir}$(basename "$vos_run")"
+  else
+    echo "   ${tag}: results not fetched; vcp -r ${vos_run} ${dir}"
+  fi
   if grep -q '^RESULT: PASS' "${dir}/canfar_logs.txt"; then
     grep -E '^\[ (OK|FAIL) \]' "${dir}/canfar_logs.txt" || true
   else

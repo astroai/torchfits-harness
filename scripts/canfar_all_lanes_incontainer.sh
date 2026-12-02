@@ -34,6 +34,17 @@ DATA_ROOT="${TORCHFITS_DATA_ROOT:-${SCRATCH}/torchfits-data}"
 RUN_DIR="${TORCHFITS_RUN_ROOT:-${SCRATCH}/torchfits-harness}/${TORCHFITS_HARNESS_RUN_ID}"
 LOG_DIR="${RUN_DIR}/logs"
 mkdir -p "$RUN_DIR" "$LOG_DIR" "$DATA_ROOT"
+# /scratch dies with the session: copy the run to /arc after every lane, where
+# the launcher fetches it (vos:<user>/torchfits-harness-lanes/<run id>).
+ARC_DEST="${TORCHFITS_ARC_DEST:-}"
+if [[ -z "$ARC_DEST" && -n "${USER:-}" && -d "/arc/home/${USER}" ]]; then
+  ARC_DEST="/arc/home/${USER}/torchfits-harness-lanes/${TORCHFITS_HARNESS_RUN_ID}"
+fi
+persist() {
+  [[ -n "$ARC_DEST" ]] || return 0
+  mkdir -p "$ARC_DEST" && cp -a "${RUN_DIR}/." "${ARC_DEST}/" \
+    || echo "WARN: could not copy ${RUN_DIR} to ${ARC_DEST}"
+}
 
 # The image sets PIXI_HOME=/usr/local/share/pixi, which the job user cannot
 # write, so only an explicit TORCHFITS_PIXI_HOME may override scratch. Falling
@@ -457,14 +468,18 @@ for lane in $LANES; do
     echo "[ OK ] lane=${lane} ${secs}s"
   fi
   RESULTS+=("lane=${lane} status=${rc} secs=${secs}")
+  persist
 done
 
 echo "=== summary ==="
 printf '%s\n' "${RESULTS[@]}" | tee "${RUN_DIR}/summary.txt"
+echo "results: ${ARC_DEST:-${RUN_DIR} (not persisted: no /arc home)}"
 if [[ "$fail" -ne 0 ]]; then
   echo "RESULT: FAIL"
   echo "RESULT: FAIL" >> "${RUN_DIR}/summary.txt"
+  persist
   exit 1
 fi
 echo "RESULT: PASS"
 echo "RESULT: PASS" >> "${RUN_DIR}/summary.txt"
+persist
