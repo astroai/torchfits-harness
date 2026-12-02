@@ -1518,22 +1518,6 @@
       "kind": "method"
     },
     {
-      "path": "torchfits.transforms.InterquantileNormalize",
-      "kind": "class"
-    },
-    {
-      "path": "torchfits.transforms.InterquantileNormalize.compute_scale",
-      "kind": "method"
-    },
-    {
-      "path": "torchfits.transforms.InterquantileNormalize.forward",
-      "kind": "method"
-    },
-    {
-      "path": "torchfits.transforms.InterquantileNormalize.inverse",
-      "kind": "method"
-    },
-    {
       "path": "torchfits.transforms.InterquantileScale",
       "kind": "class"
     },

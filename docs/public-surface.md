@@ -24,14 +24,9 @@ installed wheel or a symbol appears in no test.
 | `torchfits.data` | 29 | 29 |
 | `torchfits.hdu` | 100 | 100 |
 | `torchfits.image` | 12 | 12 |
-| `torchfits.staging` | 3 | 5 |
+| `torchfits.staging` | 5 | 5 |
 | `torchfits.table` | 44 | 44 |
-| `torchfits.transforms` | 115 | 115 |
+| `torchfits.transforms` | 111 | 111 |
 | `torchfits.where` | 6 | 6 |
 
-**Total: 461 symbols, 2 unexercised.**
-
-## Unexercised
-
-- `torchfits.staging.StageProgress` (class)
-- `torchfits.staging.StageResult` (class)
+**Total: 457 symbols, 0 unexercised.**

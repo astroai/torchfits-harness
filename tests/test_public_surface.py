@@ -259,9 +259,9 @@ def test_ivar_helpers_propagate_uncertainty() -> None:
     assert transforms.FITSTransform.scale_ivar(None, 2.0) is None
 
 
-def test_interquantile_normalize_computes_its_own_scale() -> None:
+def test_interquantile_scale_computes_its_own_scale() -> None:
     x = torch.arange(5.0)
-    transform = transforms.InterquantileNormalize(q_low=0.0, q_high=1.0)
+    transform = transforms.InterquantileScale(q_low=0.0, q_high=1.0)
     scale = transform.compute_scale(x)
     torch.testing.assert_close(scale.flatten(), torch.tensor([4.0]))
     torch.testing.assert_close(transform(x), x / 4.0)
