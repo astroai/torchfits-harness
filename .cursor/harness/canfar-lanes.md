@@ -1,9 +1,14 @@
 # CANFAR lane suite
 
-The matrix (`scripts/launch_canfar_matrix_tests.sh`) answers "does each
-interpreter compile and pass torchfits?". This suite answers the rest: the
-corpus parity gates, the upstream replays, the contract/surface/tour gates, the
-benchmarks that had no lane, and the real-archive data paths.
+The matrix (`scripts/launch_canfar_matrix_tests.sh`) builds torchfits per
+CPython and device and answers "does each interpreter compile and pass
+torchfits?". This suite answers the rest: the corpus parity gates, the
+upstream replays, the contract/surface/tour gates, the benchmarks that had no
+lane, and the real-archive data paths. It installs a torchfits wheel
+(`TORCHFITS_WHEEL`, latest PyPI release by default) and tests that; the
+torchfits checkout it clones supplies the vendored CFITSIO, the example
+gallery and torchfits' real-data tests, which the `real-data` lane runs in
+that checkout's own dev env.
 
 ```bash
 pixi run lanes-canfar                 # CPU session, every lane
@@ -44,7 +49,7 @@ re-cloned the checkout and re-fetched the corpus and the 3.3 GB MegaCam samples.
 Point `TORCHFITS_DATA_ROOT` at a mounted project volume if one is available and
 the fetch should be paid once.
 
-## Results, 2026-10-24 (torchfits 1.3.0)
+## Results, 2026-10-24 (torchfits 1.3.0; not yet re-run on 1.4.0rc3)
 
 | Lane | Session | Seconds |
 |---|---|---|
@@ -56,25 +61,12 @@ the fetch should be paid once.
 | cfitsio-direct | `oyaoje9y` | 35 |
 | bench-gpu (H100 NVL, `cuda True`) | `xou7sx5m` | 326 |
 
-## What the lanes exposed
+## Rules
 
-1. **The pure-CFITSIO oracle was skipping on every CANFAR run.** The image has
-   the zlib runtime but no headers, and `extern/cfitsio` is gitignored, so
-   `build_cfitsio_oracle.py` either failed to configure or found no tree and the
-   tests turned into skips — which pytest reports as a pass. The lane now builds
-   zlib into scratch and vendors CFITSIO in the checkout, and fails outright if
-   the oracle cannot be built.
-2. **The docs tour needs the console script on PATH.** Invoking the environment
-   interpreter by absolute path leaves its `bin/` off PATH, so `test_tour.py`
-   errored five times. `contract` and `coverage` were red for that reason alone.
-3. **A GPU session keeps the CPU torch without `--force-reinstall`.** pip prints
-   "already satisfied" for the same version and the H100 leg then reports
-   `cuda False`; `bench_gpu_memory` fails while the log looks healthy.
-4. **Two benchmarks still passed `handle_cache_capacity=`**, removed in 1.3.0:
-   `bench_ml_loader.py` and `bench_fitstable_io.py`. Found by the MPS lane,
-   fixed here.
-5. **The denoiser needs the calibration frames.** Without
-   `fetch_cfht_calib_frames.sh` it writes zero rows and exits 0.
+- A skipped oracle test is a failure: the `corpus` lane builds zlib and vendors CFITSIO, and fails if the oracle cannot be built.
+- Put the environment's `bin/` on PATH, or `test_tour.py` cannot find the console script.
+- On a GPU session, install the CUDA torch with `--force-reinstall`, or pip keeps the CPU build and the leg reports `cuda False`.
+- The denoiser needs `fetch_cfht_calib_frames.sh` first; without the calibration frames it writes zero rows and exits 0.
 
 ## MPS lane (this Mac only)
 
@@ -88,7 +80,8 @@ branches against the CPU float64 result (tolerance `TORCHFITS_MPS_TOL`, default
 files that carry those branches, and benchmarks the DataLoader on the device.
 It fails if that benchmark silently falls back to CPU.
 
-2026-10-24 on this Mac (torch 2.14.1, torchfits 1.3.0): 13 parity checks pass,
-`max rel` 1.6e-07 for the stretches, 274 tests pass, DataLoader runs on MPS.
-`tests/test_mps.py` referenced by a comment in `tests/test_io.py` does not
-exist, so device placement has no dedicated test on either platform.
+2026-10-24 on this Mac (torchfits 1.3.0, torch 2.14.1; not yet re-run on
+1.4.0rc3): 13 parity checks pass, `max rel` 1.6e-07 for the stretches, 274
+tests pass, DataLoader runs on MPS.
+torchfits' `tests/test_io.py` points at a `tests/test_mps.py` that does not
+exist, so this lane is the only MPS device-placement check.

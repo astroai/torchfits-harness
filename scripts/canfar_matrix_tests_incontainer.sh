@@ -13,7 +13,7 @@
 #   TORCHFITS_MT_TORCH     torch version to install                [2.14.1]
 #   TORCHFITS_MT_SUITE     torchfits | harness | both              [torchfits]
 #   TORCHFITS_MT_EXAMPLES  1 to run the bounded example gallery    [0]
-#   TORCHFITS_MT_REAL_DATA 1 to fetch the ~2.5 GB CFHT sample      [0]
+#   TORCHFITS_MT_REAL_DATA 1 to fetch both CFHT samples (~8 GB)   [0]
 #
 # Prints one "[ OK ]" line per leg, or "[FAIL] ..." plus the tail of the pytest
 # log; the launcher greps for them. Everything durable lands under $SCRATCH.

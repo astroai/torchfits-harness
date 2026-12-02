@@ -19,7 +19,7 @@
 #   TORCHFITS_MT_CU      CUDA flavor for gpu    [cu130]
 #   TORCHFITS_MT_SUITE   torchfits|harness|both [torchfits]
 #   TORCHFITS_MT_EXAMPLES 1 to run examples     [0]
-#   TORCHFITS_MT_REAL_DATA 1 to fetch the ~2.5 GB CFHT sample per leg [0]
+#   TORCHFITS_MT_REAL_DATA 1 to fetch both CFHT samples per leg (~8 GB) [0]
 #   TORCHFITS_MT_CPU / _MEMORY / _MAX_WAIT_SECS / _IMAGE
 set -euo pipefail
 

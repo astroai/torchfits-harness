@@ -266,7 +266,7 @@ def render_source(run_dir: str, *, has_gpu: bool, has_mmap_off: bool) -> str:
         mmap_note = "CPU mmap-on run."
     return "\n".join(
         [
-            f"Source: `benchmarks_results/{run_dir}/results.csv` ({mmap_note})",
+            f"Source: `docs/assets/bench/{run_dir}/results.csv` ({mmap_note})",
             "Cell values are median wall-clock over all comparable OK rows in the",
             "`(domain \u00d7 I/O transport \u00d7 backend)` bucket; "
             "throughput is intentionally",

@@ -5,7 +5,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-RUN_ID="${1:?usage: $0 <exhaustive_cuda_run_id>}"
+RUN_ID="${1:?usage: $0 <exhaustive_cuda_run_id> <torchfits_version>}"
+VERSION="${2:?usage: $0 <exhaustive_cuda_run_id> <torchfits_version>}"
 OUT_DIR="${ROOT_DIR}/benchmarks_results/${RUN_ID}"
 CSV="${OUT_DIR}/results.csv"
 DEFICITS="${OUT_DIR}/torchfits_deficits.csv"
@@ -32,9 +33,9 @@ fi
 "${PYTHON_BINARY:-python3}" scripts/patch_bench_docs.py \
   --csv "${CSV}" \
   --deficits "${DEFICITS}" \
-  --run-id "${RUN_ID}"
+  --run-id "${RUN_ID}" \
+  --torchfits-version "${VERSION}"
 
-pixi run docs-build
-pixi run pytest tests/test_docs_integrity.py -q
+pixi run pytest tests/test_published_benchmarks.py -q
 
 echo "Patched docs/benchmarks.md from ${RUN_ID}"

@@ -162,97 +162,33 @@ def test_highlights_follow_csv_case_ids(tmp_path: Path) -> None:
     assert "| — |" in repeated
 
 
-def test_full_table_joins_cfitsio_on_image_case_stem(tmp_path: Path) -> None:
-    """Image case ids are ``name:op``; the direct bench stores ``name`` plus its op."""
-    import render_full_benchmarks_table as full
 
-    fields = [
-        "domain",
-        "case_id",
-        "operation",
-        "status",
-        "comparable",
-        "library",
-        "method",
-        "time_s",
-        "size_mb",
-        "mmap_target",
-        "metadata",
+def test_deficit_rows_name_the_torchfits_method(tmp_path: Path) -> None:
+    """One case lags in both families (default and specialized); without the
+    method the table showed two identical-looking rows."""
+    import render_bench_deficits as deficits
+
+    fields = ["host", "case_label", "torchfits_method", "mmap_target", "lag_ratio"]
+    with (tmp_path / "d.csv").open("w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fields)
+        writer.writeheader()
+        for method, lag in (("torchfits", "1.02"), ("torchfits_specialized", "1.03")):
+            writer.writerow(
+                {
+                    "host": "node-cpu",
+                    "case_label": "compressed_hcompress_1 [read_full]",
+                    "torchfits_method": method,
+                    "mmap_target": "off",
+                    "lag_ratio": lag,
+                }
+            )
+    rows = [
+        line
+        for line in deficits.render_deficits(tmp_path / "d.csv").splitlines()
+        if "compressed_hcompress_1" in line
     ]
-    image = {
-        "domain": "fits",
-        "case_id": "large_float32_2d:read_full",
-        "operation": "read_full",
-        "status": "OK",
-        "comparable": "True",
-        "library": "torchfits",
-        "method": "torchfits",
-        "time_s": "0.010",
-        "size_mb": "16",
-        "mmap_target": "on",
-        "metadata": "{}",
-    }
-    table = {
-        "domain": "fitstable",
-        "case_id": "mixed_100000::read_full",
-        "operation": "read_full",
-        "status": "OK",
-        "comparable": "True",
-        "library": "torchfits",
-        "method": "torchfits",
-        "time_s": "0.004",
-        "size_mb": "1",
-        "mmap_target": "on",
-        "metadata": "{}",
-    }
-    with (tmp_path / "results.csv").open("w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fields)
-        writer.writeheader()
-        writer.writerow(image)
-    with (tmp_path / "fitstable_results.csv").open("w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fields)
-        writer.writeheader()
-        writer.writerow(table)
-    with (tmp_path / "cfitsio_direct.csv").open("w", newline="") as fh:
-        writer = csv.DictWriter(
-            fh, fieldnames=["case_id", "operation", "status", "time_s"]
-        )
-        writer.writeheader()
-        writer.writerow(
-            {
-                "case_id": "large_float32_2d:read_full",
-                "operation": "read_full",
-                "status": "OK",
-                "time_s": "9",
-            }
-        )
-        writer.writerow(
-            {
-                "case_id": "large_float32_2d",
-                "operation": "read_full",
-                "status": "OK",
-                "time_s": "0.000123",
-            }
-        )
-        writer.writerow(
-            {
-                "case_id": "mixed_100000",
-                "operation": "table_read",
-                "status": "OK",
-                "time_s": "0.002",
-            }
-        )
-    text = full.render_full_table(tmp_path)
-    image_line = next(
-        line
-        for line in text.splitlines()
-        if line.startswith("| tensor | large_float32_2d | read_full |")
-    )
-    table_line = next(
-        line
-        for line in text.splitlines()
-        if line.startswith("| table | mixed_100000 | read_full |")
-    )
-    assert "123.0 μs" in image_line
-    assert "9.000 s" not in image_line
-    assert "2.00 ms" in table_line
+    # Largest lag first, and each row says which torchfits arm lagged.
+    assert ["`torchfits_specialized`" in rows[0], "`torchfits`" in rows[1]] == [
+        True,
+        True,
+    ]

@@ -5,7 +5,8 @@ table, verify checksums, convert to Parquet, write and cut out an image. Every
 block below is executed by `tests/test_tour.py`, so it cannot drift from the CLI
 it documents.
 
-Fetch the files once (about 8 MB for the CI tier):
+Fetch the files once (the CI tier: ~15 MB of archive files, plus ~40 MB of
+synthetic layouts generated offline):
 
 ```bash
 pixi run corpus-fetch --tier ci
@@ -133,7 +134,7 @@ pixi run torchfits header "$OUT/edited.fits" --hdu 1 -k OBJECT
 
 - `pixi run bench-corpus` times the same kind of file against astropy and
   fitsio on this host.
-- `docs/api-overhead.md` explains why a row-window table read spends most of its
-  time in Python, with the measurements that back the proposal.
+- `pixi run api-overhead` times each public call beside the binding under it,
+  which separates Python cost from I/O.
 - `pixi run surface-report` shows which public torchfits symbols this repository
   exercises and which it does not.

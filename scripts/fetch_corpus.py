@@ -3,7 +3,7 @@
 
 Examples::
 
-    pixi run corpus-fetch                 # CI tier (~8 MB)
+    pixi run corpus-fetch                 # CI tier (~15 MB + ~40 MB synthetic)
     pixi run corpus-fetch-full            # the whole corpus (~16 GB)
     pixi run corpus-fetch --only manga    # match source ids
     pixi run corpus-fetch --verify        # hashes only, no network

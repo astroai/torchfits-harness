@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -62,22 +61,3 @@ def test_every_replay_test_is_registered_in_the_manifest() -> None:
         f"stale manifest entries: {sorted(registered - on_disk)}"
     )
 
-
-def test_major_format_parity_matrix_has_explicit_statuses() -> None:
-    parity = (ROOT / "docs" / "parity.md").read_text(encoding="utf-8")
-    match = re.search(
-        r"<!-- major-format-coverage:start -->(.*?)<!-- major-format-coverage:end -->",
-        parity,
-        flags=re.DOTALL,
-    )
-    assert match is not None, "docs/parity.md is missing the major-format matrix"
-
-    valid = {"Supported", "Partial", "Unsupported", "Out of Scope"}
-    rows = [line for line in match.group(1).splitlines() if line.startswith("|")]
-    # Header, separator, then one row per major format family.
-    assert len(rows) >= 3
-    for row in rows[2:]:
-        cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
-        assert len(cells) == 3
-        status = cells[1].removeprefix("**").removesuffix("**")
-        assert status in valid, f"invalid parity status {status!r}: {cells[0]}"

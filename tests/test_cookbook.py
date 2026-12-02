@@ -1,4 +1,4 @@
-"""The usability cookbook (plan §H6): every task has a recipe per library,
+"""The usability cookbook: every task has a recipe per library,
 and every recipe runs and does its task (checked, not just executed)."""
 
 from __future__ import annotations

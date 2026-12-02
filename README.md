@@ -1,18 +1,25 @@
 # torchfits-harness
 
-Benchmarks, upstream parity, migration notes, and CANFAR evaluation for
-[torchfits](https://github.com/astroai/torchfits).
+Benchmarks, upstream parity, scorecards and CANFAR evaluation for
+[torchfits](https://github.com/astroai/torchfits): the measured evidence.
+The library, wheels, usage docs and tests that do not import astropy or
+fitsio stay in torchfits.
 
-The library, wheels, and tests that do not import astropy or fitsio stay in
-torchfits. This repo compares an installed torchfits wheel with astropy and
-fitsio. Apart from the opt-in `coverage-cpp` lane — which builds a checkout you
-point it at — it does not compile torchfits or vendor CFITSIO.
+This repo compares an installed torchfits wheel with astropy and fitsio. Four
+opt-in lanes build torchfits from a checkout instead: `subject-local` (a wheel
+from `../torchfits`, with that checkout's own pixi env), `coverage-cpp` (an
+instrumented build), the CANFAR test matrix
+(`scripts/launch_canfar_matrix_tests.sh`: one build per CPython and device,
+running torchfits' own suite by default) and the CANFAR `real-data` lane
+(torchfits' real-data tests in its dev env). This repo carries no CFITSIO
+source: the oracle and direct-CFITSIO lanes use the vendored tree of a
+torchfits checkout (the CANFAR lanes run its `extern/vendor.sh`).
 
 ## Run
 
 ```bash
 pixi install
-pixi run subject /path/to/torchfits-*.whl   # or a pip spec: torchfits, torchfits==1.3.1
+pixi run subject /path/to/torchfits-*.whl   # or a pip spec: torchfits, torchfits==1.4.0
 pixi run test          # collect all of tests/, then a ~30 s subset
 pixi run test-all      # every test under tests/ (~4 min)
 pixi run bench-cpp     # bounded C++ backend comparison
@@ -41,11 +48,15 @@ behaviour.
 | | |
 |---|---|
 | [Benchmarks](docs/benchmarks.md) | Methodology and published results |
-| [Parity](docs/parity.md) | Behavior compared with astropy and fitsio |
-| [Cookbook](docs/cookbook.md) | Common tasks in torchfits, astropy, fitsio and the CLI tools: lines and time (`pixi run cookbook`) |
+| [Parity](docs/parity.md) | Bit-exact corpus reads, fitsverify on written files, upstream replays |
+| [Cookbook](docs/cookbook.md) | Lines of code and time per common task, per library (`pixi run cookbook`) |
 | [Tour](docs/tour.md) | A tested walkthrough of the CLI and API on a real archive file |
 | [Coverage](docs/coverage.md) | Public-surface, Python and C/C++ coverage lanes |
-| [API overhead](docs/api-overhead.md) | Measured per-call costs and a proposal |
 | [Public surface](docs/public-surface.md) | Generated: symbols no test exercises |
-| [From astropy](docs/migration_astropy.md) | Migration notes |
-| [From fitsio](docs/migration_fitsio.md) | Migration notes |
+
+Usage lives in torchfits: the
+[cookbook](https://github.com/astroai/torchfits/blob/main/docs/cookbook.md)
+(one tabbed page per task: torchfits, CLI, astropy, fitsio), migration from
+[astropy](https://github.com/astroai/torchfits/blob/main/docs/migrate-astropy.md)
+and [fitsio](https://github.com/astroai/torchfits/blob/main/docs/migrate-fitsio.md),
+and [FITS format coverage](https://github.com/astroai/torchfits/blob/main/docs/compatibility.md#fits-format-coverage).

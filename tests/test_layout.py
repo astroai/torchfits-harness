@@ -16,8 +16,7 @@ def test_benchmarks_and_parity_docs_live_here() -> None:
         "benchmarks/bench_all.py",
         "docs/benchmarks.md",
         "docs/parity.md",
-        "docs/migration_astropy.md",
-        "docs/migration_fitsio.md",
+        "docs/cookbook.md",
         "scripts/patch_bench_docs.py",
         ".github/workflows/bench-report.yml",
     ):

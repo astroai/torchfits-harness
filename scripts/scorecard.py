@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Performance scorecard (plan §H5): one command, one markdown page.
+"""Performance scorecard: one command, one markdown page.
 
 Runs the interleaved A/B matrix (``benchmarks/bench_ab.py --peers``) for the
 torchfits candidate, every available comparator (astropy, fitsio, CFITSIO
@@ -22,9 +22,11 @@ Profiles::
     pixi run scorecard --profile full --release torchfits==1.3.3   # quiet host
     pixi run scorecard --run RUN_DIR        # re-render an existing bench-ab run
 
-The markdown is meant to be pasted into torchfits' docs/benchmarks.md; the
-quick profile proves the pipeline on a shared machine, the full profile is
-the one to publish (run it on a quiet host).
+The published scorecard lives in this repository, under
+docs/assets/bench/<run>/ and summarised in docs/benchmarks.md; torchfits'
+docs/performance.md links to it. The quick profile proves the pipeline on a
+shared machine, the full profile is the one to publish (run it on a quiet
+host).
 """
 
 from __future__ import annotations

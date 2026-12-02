@@ -1,4 +1,4 @@
-"""Cross-library usability cookbook (plan §H6).
+"""Cross-library usability cookbook: lines of code and time per task.
 
 The common FITS tasks, each written the idiomatic way with torchfits, astropy
 and fitsio, and with the torchfits command line and the CFITSIO tools where a
@@ -13,10 +13,11 @@ shell user would reach for them. For every recipe the runner records
   so every library is timed doing the same work.
 
 The task ids and titles are the contract with torchfits' cookbook page
-(``docs/cookbook.md`` there uses the same names)::
+(``docs/cookbook.md`` there uses the same names and shows the code); this
+repository publishes only the measurement::
 
     pixi run cookbook                       # markdown table on stdout
-    pixi run cookbook --markdown docs/cookbook.md --recipes
+    pixi run cookbook --markdown docs/cookbook.md
 
 Recipes see these names (prepared, not counted): ``IMAGE`` (2048x2048
 float32), ``IMAGE_I16`` (1024x1024 int16), ``MEF`` (primary + 8 image
@@ -781,9 +782,10 @@ def _fmt_time(v: float | None) -> str:
     return f"{v * 1e3:.3g} ms" if v >= 1e-3 else f"{v * 1e6:.3g} µs"
 
 
-def render(
-    rows: list[dict[str, Any]], *, recipes: bool = False, header: str = ""
-) -> str:
+COOKBOOK_URL = "https://github.com/astroai/torchfits/blob/main/docs/cookbook.md"
+
+
+def render(rows: list[dict[str, Any]], *, header: str = "") -> str:
     by = {(r["task"], r["library"]): r for r in rows}
     libs = [lib for lib in LIBRARIES if any(r["library"] == lib for r in rows)]
     out = ["# Usability cookbook", ""]
@@ -794,7 +796,8 @@ def render(
         "wall time. Python recipes are timed in process after a warm-up call; "
         "shell recipes are whole processes, start-up included. `n/a`: no "
         "idiomatic way (reason below). **Fewest lines** compares the Python "
-        "libraries (plan §0.5: torchfits no longer than the best competitor).",
+        "libraries: ✓ when torchfits needs no more lines than the shortest. "
+        f"The code for every task is on torchfits' [cookbook]({COOKBOOK_URL}).",
         "",
     ]
     head = ["task", "what"] + libs + ["fewest lines (Python)"]
@@ -830,21 +833,6 @@ def render(
         out += ["Notes:", ""]
         out += [f"- {t}, {lib}: {n}" for t, lib, n in notes]
         out.append("")
-    if recipes:
-        out += ["## Recipes", ""]
-        for task in TASKS:
-            out += [
-                f"### {task.title}",
-                "",
-                task.what[0].upper() + task.what[1:] + ".",
-                "",
-            ]
-            for lib in libs:
-                r = by.get((task.id, lib))
-                if r is None or "code" not in r:
-                    continue
-                lang = "bash" if r.get("shell") else "python"
-                out += [f"**{lib}**", "", f"```{lang}", r["code"], "```", ""]
     return "\n".join(out)
 
 
@@ -853,7 +841,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--budget", type=float, default=1.0, help="Seconds per recipe")
     p.add_argument("--max-n", type=int, default=30)
     p.add_argument("--only", default="", help="Regex on task id")
-    p.add_argument("--recipes", action="store_true", help="Append every recipe's code")
     p.add_argument("--markdown", type=Path, default=None)
     p.add_argument("--json", type=Path, default=None)
     args = p.parse_args(argv)
@@ -867,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
         f"{time.strftime('%Y-%m-%d')}, torchfits {torchfits.__version__}. Times are "
         "from a shared 4-core host: compare within a row, not across runs."
     )
-    md = render(rows, recipes=args.recipes, header=header)
+    md = render(rows, header=header)
     print(md)
     if args.markdown:
         args.markdown.write_text(md + "\n", encoding="utf-8")

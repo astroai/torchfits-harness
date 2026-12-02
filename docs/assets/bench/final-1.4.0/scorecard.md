@@ -1,5 +1,8 @@
 # torchfits performance scorecard
 
+> **Caveat:** this run measured the pre-rc1 tree at 986b00d (version string
+> 1.3.3), not a 1.4.0 release candidate; it is being re-run on 1.4.0rc3.
+
 Run `final-1.4.0` (standard suite, re-rendered), 2026-11-29T18:24:13+0000, Linux x86_64, 271.2 s. Candidate: torchfits 1.3.3 (this env), torch 2.14.1.
 Comparators: astropy 8.0.2; cfitsio 4.06 (libcfitsio.so.4.6.4); fitsio 1.4.2; fitsverify CFITSIO 4.06 (libcfitsio.so.4.6.4); fpack 1.7.0 (Dec 2013) CFITSIO version 4.060; funpack 1.7.0 (Dec 2013) CFITSIO version 4.060; imcopy CFITSIO 4.06 (libcfitsio.so.4.6.4).
 Release `r1.3.3`: torchfits 1.3.3.

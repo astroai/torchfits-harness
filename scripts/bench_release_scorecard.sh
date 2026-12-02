@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Patch docs from one or more exhaustive run directories (multi-host scorecard).
-# Usage:
-#   bash scripts/bench_release_scorecard.sh \
+# Usage (TORCHFITS_VERSION: the torchfits version the runs measured):
+#   TORCHFITS_VERSION=1.4.0 bash scripts/bench_release_scorecard.sh \
 #     benchmarks_results/exhaustive_mps_... \
 #     benchmarks_results/exhaustive_cpu_... \
 #     benchmarks_results/exhaustive_cuda_...
@@ -20,5 +20,7 @@ for d in "$@"; do
   ARGS+=(--run-dir "$d")
 done
 
-pixi run -e default python scripts/patch_bench_docs.py "${ARGS[@]}"
+: "${TORCHFITS_VERSION:?set TORCHFITS_VERSION to the torchfits version the runs measured}"
+pixi run -e default python scripts/patch_bench_docs.py "${ARGS[@]}" \
+  --torchfits-version "${TORCHFITS_VERSION}"
 echo "Patched docs/benchmarks.md from: $*"
