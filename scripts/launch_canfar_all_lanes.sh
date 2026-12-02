@@ -89,6 +89,7 @@ launch_session() {
   echo "== launching ${tag} (${name}) lanes=${lanes}"
   # shellcheck disable=SC2086
   if ! canfar create headless "$IMAGE" \
+      --private \
       --name "$name" \
       --cpu "$cpus" \
       --memory "$memory" \

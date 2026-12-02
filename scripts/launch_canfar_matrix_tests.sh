@@ -86,6 +86,7 @@ launch_leg() {
   tabs="$(printf '%s' "$remote" | tr ' ' '\t')"
 
   if ! canfar create headless "$IMAGE" \
+      --private \
       --name "$name" \
       --cpu "$CPU" \
       --memory "$MEMORY" \
