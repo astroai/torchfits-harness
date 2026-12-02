@@ -17,7 +17,10 @@
 #   TORCHFITS_GPU_LANES      lanes for the GPU session            [bench-gpu]
 #   TORCHFITS_DATA_ROOT      persistent data on the scratch mount [/scratch/torchfits-data]
 #   TORCHFITS_CORPUS_TIER    ci | full                            [ci]
+#   TORCHFITS_WHEEL          wheel URL or pip spec to test (wins)  [unset]
 #   TORCHFITS_VERSION        exact torchfits release to test      [unset: latest]
+#   TORCHFITS_LANE_SECS      per-lane wall-clock cap               [1800]
+#   TORCHFITS_SCORECARD_RELEASE  release the scorecard compares with [torchfits==1.3.3]
 #   TORCHFITS_REF            torchfits checkout ref               [main]
 #   TORCHFITS_ALL_CPU/_MEMORY/_MAX_WAIT_SECS/_IMAGE
 set -euo pipefail
@@ -71,6 +74,11 @@ launch_session() {
   name="$(printf '%s' "$name" | tr '_.' '--' | tr -cd '[:alnum:]-')"
   local gpu_args=""
   [[ "$gpu" == "1" ]] && gpu_args="--gpu 1"
+  # The subject and the lane settings reach the session only if passed here.
+  local var
+  for var in TORCHFITS_WHEEL TORCHFITS_VERSION TORCHFITS_LANE_SECS TORCHFITS_SCORECARD_RELEASE; do
+    [[ -n "${!var:-}" ]] && extra_env+=" --env ${var}=${!var}"
+  done
 
   # The platform splits its command on whitespace and rejects `$`, so the
   # remote is tab-encoded and contains no shell expansion.
