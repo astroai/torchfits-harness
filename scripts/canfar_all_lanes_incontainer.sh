@@ -25,6 +25,7 @@
 #   TORCHFITS_CORPUS_TIER  ci | full                                      [ci]
 #   TORCHFITS_LANE_SECS    per-lane wall-clock cap                        [1800]
 #   TORCHFITS_GPU          set to 1 by the launcher for GPU lanes
+#   TORCHFITS_SCORECARD_RELEASE  release the scorecard compares with  [torchfits==1.3.3]
 set -uo pipefail
 
 : "${TORCHFITS_HARNESS_RUN_ID:=lanes_$(date -u +%Y%m%d_%H%M%S)}"
@@ -383,6 +384,29 @@ lane_bench_gpu() {
     --data-dir "${SHARED_BENCH_DATA}/cfht_megacam" --max-files 4 --max-hdus 1 \
     --epochs 1 --run-id "${TORCHFITS_HARNESS_RUN_ID}" || rc=1
   return $rc
+}
+
+# The release scorecard is judged against a floor measured in the same
+# session, on the same subject: run noise-floor first, then scorecard
+# (TORCHFITS_LANES=noise-floor,scorecard; each takes about an hour, so raise
+# TORCHFITS_LANE_SECS). Neither is in "all": they need a quiet session.
+SESSION_FLOOR="${RUN_DIR}/gate-noise-floor-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).csv"
+
+lane_noise_floor() {
+  "$ENV_PY" scripts/bench_noise_floor.py --subject installed --suite standard \
+    --output-dir "${RUN_DIR}/noise-floor" -o "$SESSION_FLOOR"
+}
+
+lane_scorecard() {
+  if [[ ! -f "$SESSION_FLOOR" ]]; then
+    echo "FAIL: no session noise floor at ${SESSION_FLOOR}; run the noise-floor lane first"
+    return 1
+  fi
+  "$ENV_PY" scripts/scorecard.py --profile full \
+    --release "${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}" \
+    --noise-floor "$SESSION_FLOOR" \
+    --output-dir "${RUN_DIR}/scorecard" \
+    --run-id "scorecard_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m)_${TORCHFITS_HARNESS_RUN_ID}"
 }
 
 lane_cfitsio_direct() {
