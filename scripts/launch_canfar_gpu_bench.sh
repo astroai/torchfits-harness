@@ -101,9 +101,6 @@ else
   CREATE_LOG="${LOCAL_OUT}/create.log"
   CREATE_ARGS=(
     create headless "${IMAGE}"
-    # astroai images are private: send the saved Harbor credential
-    # (canfar registry login images.canfar.net), or fail saying it is missing.
-    --private
     --name "${NAME}"
     --cpu "${CPU}"
     --memory "${MEMORY}"
@@ -132,6 +129,21 @@ else
   CREATE_RC=${PIPESTATUS[0]}
   set -o pipefail
   if [[ "${CREATE_RC}" -ne 0 ]]; then
+    if rg -q 'No authentication provided for unknown or private image' "${CREATE_LOG}" 2>/dev/null; then
+      cat >&2 <<EOF
+canfar create failed: private registry image (${IMAGE}).
+
+${IMAGE} is not in \`canfar image ls\`; x509 alone only pulls contributed/public
+images. For astroai/base configure Harbor once:
+
+  canfar config set registry.url https://images.canfar.net
+  canfar config set registry.username <harbor-user>
+  canfar config set registry.secret <harbor-token>
+
+Or use a listed image, e.g.:
+  TORCHFITS_CANFAR_IMAGE=images.canfar.net/astroai/base:latest bash scripts/launch_canfar_gpu_bench.sh
+EOF
+    fi
     echo "canfar create failed (rc=${CREATE_RC}); see ${CREATE_LOG}" >&2
     exit 1
   fi
