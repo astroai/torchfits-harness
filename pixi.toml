@@ -6,8 +6,11 @@ platforms = ["osx-arm64", "linux-64"]
 python = "3.13.*"
 pytest = ">=9.0"
 numpy = ">=1.26"
-# Match the torchfits wheel lane. conda-forge pins libabseil per pyarrow minor.
-pyarrow = ">=25.0.0,<26"
+# Match torchfits' requirement (pyproject.toml: pyarrow>=26.0.0): the subject
+# is installed --no-deps, so this pin is what it runs against. conda-forge
+# pins libabseil per pyarrow minor; keep it on the minor ../torchfits/pixi.lock
+# resolves, so both envs share one libabseil.
+pyarrow = ">=26.0.0,<27"
 astropy = ">=6.1"
 fitsio = ">=1.4"
 fitsverify = ">=4.22"  # harness-only: cross-check `torchfits verify`
@@ -69,7 +72,7 @@ coverage-python = "pytest tests -q --cov=torchfits --cov-report=term:skip-covere
 coverage-cpp = "bash scripts/cpp_coverage.sh"
 # Real archive files: same three readers, same file, one interleaved timer.
 bench-corpus = "python -m benchmarks.bench_corpus"
-# Per-call Python overhead over the nanobind bindings (docs/api-overhead.md).
+# Per-call Python overhead over the nanobind bindings.
 api-overhead = "python scripts/api_overhead.py"
 # Local suites use this env. The subject is an installed torchfits wheel, not a
 # build of this repo. Set TORCHFITS_BENCH_ENV to select another Pixi env.
@@ -97,7 +100,7 @@ bench-gate = "python scripts/bench_gate.py"
 # is the one to publish, on a quiet host.
 scorecard = "python scripts/scorecard.py"
 # Every file the writing tests produce through torchfits, fitsverified as it
-# is written (tests/conftest.py; plan §H7). Fails on any fitsverify error.
+# is written (tests/conftest.py). Fails on any fitsverify error.
 verify-writes = { cmd = "pytest tests/test_written_files_pass_fitsverify.py tests/test_write_parity.py tests/test_write_fidelity.py tests/test_write_read_identity.py tests/test_hdu_file_ops.py tests/test_table_file_ops.py tests/test_table_mutation_bounds.py -q", env = { TORCHFITS_HARNESS_VERIFY_WRITES = "1" } }
 # Usability cookbook (docs/cookbook.md): lines of code and wall time per task.
 cookbook = "python -m benchmarks.cookbook"
