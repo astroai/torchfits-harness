@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Remote lane on CANFAR against real endpoints (plan H10). Recipe stub: run it
+# Remote lane on CANFAR against real endpoints. Recipe stub: run it
 # inside a CANFAR session (headless or notebook terminal); it launches nothing
 # by itself and is never run by CI.
 #

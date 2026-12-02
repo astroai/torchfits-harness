@@ -3,7 +3,7 @@
 The registry checks run without a subject. The fault-matrix test drives the
 installed torchfits through every fault scenario in
 ``benchmarks/remote/faults.py`` against an in-process HTTP server and asserts
-the invariant plan RC-7 makes non-negotiable: an attempt either returns the
+the invariant the remote path must keep: an attempt either returns the
 exact data or raises, and no file at a final cache path is ever corrupt or
 partial. Whether a fault is *retried* (rather than surfaced) is reported by
 ``bench-remote --faults``, not asserted here, until RC-7 lands.

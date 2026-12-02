@@ -1,4 +1,4 @@
-"""Synthetic stand-ins for mission file layouts (plan §H4).
+"""Synthetic stand-ins for mission file layouts.
 
 Real archive files are in the manifest where they can be fetched (SDSS, HST,
 IUE, EUVE, Chandra, Fermi). These generators add, offline and in seconds, the

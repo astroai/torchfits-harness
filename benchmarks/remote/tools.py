@@ -33,7 +33,7 @@ ARMS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "vos_client": ((), ("vos",)),
 }
 
-# Named in the plan (§RC comparators) but with no local stand-in.
+# Remote-lane comparators with no local stand-in.
 UNAVAILABLE: dict[str, str] = {
     "VOSpace service": (
         "vcp/vos talk to CANFAR's VOSpace service only (no local server); the "

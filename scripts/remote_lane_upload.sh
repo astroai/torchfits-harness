@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Put the remote-lane dataset where a real-endpoint run reads it (plan H10).
+# Put the remote-lane dataset where a real-endpoint run reads it.
 #
 # Builds the tier locally (benchmarks_data/remote/<tier>, with its manifest),
 # then copies it to every target named in the environment:

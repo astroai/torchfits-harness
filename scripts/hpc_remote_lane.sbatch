@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Remote lane on an HPC cluster (plan H10, RC-2): $PROJECT -> $SLURM_TMPDIR.
+# Remote lane on an HPC cluster: $PROJECT -> $SLURM_TMPDIR.
 # Recipe stub for Alliance/Compute Canada-style clusters; submit it yourself
 # (`sbatch scripts/hpc_remote_lane.sbatch`), CI never does.
 #

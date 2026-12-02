@@ -1,5 +1,4 @@
-"""Every file torchfits writes passes fitsverify and reads back identically
-(plan §H7 and exit gate §0.4).
+"""Every file torchfits writes passes fitsverify and reads back identically.
 
 Each fixture below is written by one torchfits writer -- images of every
 dtype and rank, every tile-compression codec, MEFs, binary and ASCII tables

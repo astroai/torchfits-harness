@@ -1,4 +1,4 @@
-"""Bit-exact read parity on the corpus (plan §H4, exit gate §0.4).
+"""Bit-exact read parity on the corpus.
 
 ``test_corpus_parity.py`` checks values with float tolerances against
 astropy. This module is the stricter gate: for every corpus file present

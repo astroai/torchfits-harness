@@ -3,7 +3,7 @@
 Each case is one task on one source (``http``: the throttled HTTP server;
 ``s3``: MinIO behind the throttling proxy; ``fs``: a local directory standing
 in for ``$PROJECT``), timed for torchfits (``tf_adapter``) and for the
-alternative workflows of plan §RC: astropy ``fits.open(url,
+alternative workflows: astropy ``fits.open(url,
 use_fsspec=True)`` and ``.section``, fsspec/s3fs/obstore raw reads,
 ``s5cmd``, ``aws s3 cp``, ``rclone``, ``cp``/``rsync``, and fitsio on a
 staged copy.
@@ -868,7 +868,7 @@ def _stage_dir(which: str) -> dict[str, Factory]:
                 tfa.require_source(str(s))
                 if not tfa.has_stage():
                     raise SkipArm(
-                        "torchfits.stage is not in this subject yet (plan RC-6)"
+                        "torchfits.stage is not in this subject yet"
                     )
             n = sum(1 for p in s.iterdir() if p.is_file())
             return Call(

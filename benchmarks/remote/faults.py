@@ -1,8 +1,8 @@
-"""Fault matrix for the torchfits remote path (plan RC-7).
+"""Fault matrix for the torchfits remote path.
 
 Each scenario arms one fault rule on the HTTP server, runs one torchfits
 operation (``fetch`` into the cache, or ``read`` to a tensor), then repeats
-it once the way a user would retry, and checks the invariant RC-7 asks for:
+it once the way a user would retry, and checks the invariant:
 never a corrupt or partial cache entry — every attempt either returns the
 exact bytes/values or raises a typed error, and any file at its final cache
 path is byte-identical to the source -- or, for torchfits' byte-range cache

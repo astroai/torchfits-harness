@@ -73,7 +73,7 @@ def _clear_env_profile(monkeypatch):
 
 # -- TORCHFITS_HARNESS_VERIFY_WRITES=1: fitsverify every torchfits write ------
 #
-# Plan §H7: every file a harness test writes through torchfits must pass
+# Every file a harness test writes through torchfits must pass
 # fitsverify with zero errors. With the variable set, the public writers are
 # wrapped for the session; after each successful call the written local file
 # is checked at once (before a test can corrupt it on purpose), and the

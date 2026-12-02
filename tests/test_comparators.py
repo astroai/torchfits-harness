@@ -1,4 +1,4 @@
-"""Comparator registry and drivers (plan §H1).
+"""Comparator registry and drivers.
 
 Every comparator in the 1.4.0 decision has a driver in each case domain it
 claims; the ones the plan names but this env cannot install are listed with a

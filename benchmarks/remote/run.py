@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""``pixi run bench-remote``: the remote lane end to end (plan H10).
+"""``pixi run bench-remote``: the remote lane end to end.
 
 1. builds the dataset tier (``benchmarks.remote.datasets``),
 2. starts the throttled HTTP server, MinIO and the throttling proxy

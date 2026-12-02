@@ -1,4 +1,4 @@
-"""Remote lane (plan H10): local HTTP and S3-compatible servers, datasets, cases.
+"""Remote lane: local HTTP and S3-compatible servers, datasets, cases.
 
 - ``netsim``: network profiles (latency, bandwidth cap) and a shared token bucket
 - ``httpserver``: a throttled HTTP/1.1 file server with Range, ETag,

@@ -96,7 +96,7 @@ def test_ci_tier_stays_small_and_offline_friendly() -> None:
 
 
 def test_mission_layouts_are_covered_real_or_synthetic() -> None:
-    """Plan §H4: each mission layout has a real file or a marked stand-in."""
+    """Each mission layout has a real file or a marked stand-in."""
     covered = " ".join(
         f"{s['id']} {s.get('layout_of', '')} {s['archive']}" for s in SOURCES
     ).lower()

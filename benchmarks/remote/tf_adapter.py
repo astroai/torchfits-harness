@@ -110,7 +110,7 @@ def supports_s3() -> bool:
 def require_source(url: str) -> None:
     if url.startswith("s3://") and not supports_s3():
         raise SkipArm(
-            "torchfits has no s3:// object-store source yet (plan RC-1); "
+            "torchfits has no s3:// object-store source yet; "
             "the arm runs once torchfits.data.remote accepts s3:// URLs"
         )
 
@@ -231,7 +231,7 @@ def fetch_many(
 def stage_dir(src: Path, dest: Path) -> Any:
     """Stage a filesystem directory ($PROJECT -> $SLURM_TMPDIR)."""
     if not has_stage():
-        raise SkipArm("torchfits.stage is not in this subject yet (plan RC-6)")
+        raise SkipArm("torchfits.stage is not in this subject yet")
     return _stage(str(src), dest)
 
 

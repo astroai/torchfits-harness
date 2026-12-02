@@ -1,6 +1,6 @@
 """CFITSIO direct: the raw C library called through ``ctypes``.
 
-This is the "raw ceiling" comparator (plan §H1, "CFITSIO direct"): every
+This is the "raw ceiling" comparator ("CFITSIO direct"): every
 timed call is a handful of CFITSIO C calls (``ffopen``, ``ffmahd``,
 ``ffgpv``/``ffgsv``/``ffgtbb``/``ffgcv``/``fffrow``, ``ffppr``, ``ffclos``)
 with no Python wrapper library in between, so it measures what CFITSIO itself

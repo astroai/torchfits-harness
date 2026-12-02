@@ -1,4 +1,4 @@
-"""Comparator registry (plan §H1): who torchfits is measured against.
+"""Comparator registry: who torchfits is measured against.
 
 The 1.4.0 decision: comparators are the ones installable from conda-forge or
 PyPI into this environment -- astropy, fitsio, CFITSIO direct (the raw C
@@ -91,7 +91,7 @@ COMPARATORS: dict[str, Comparator] = {
     )
 }
 
-#: Comparators named in the plan (§H1) with no driver here, and why.
+#: Comparators with no driver here, and why.
 UNAVAILABLE: dict[str, str] = {
     "STILTS": (
         "not on conda-forge (checked `pixi search stilts`); the decision limits "
