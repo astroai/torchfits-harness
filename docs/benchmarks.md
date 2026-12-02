@@ -133,8 +133,15 @@ apart. Every comparison therefore follows these rules.
    `benchmarks/baselines/gate-noise-floor-linux-x86_64.csv` (four A/A
    sessions, shared 4-core host), is 1–21 % within a session (median 5 %)
    and 3–114 % across sessions (median 15 %): that gap is why releases are
-   compared interleaved. Floors are per machine class; the gate workflow's
-   `noise-floor` mode measures one on a GitHub runner.
+   compared interleaved. Floors are per machine class, one file per
+   platform: `benchmarks/baselines/gate-noise-floor-<system>-<machine>.csv`
+   (`linux-x86_64`, `linux-aarch64`, `darwin-arm64`). `scorecard` and
+   `bench-gate` load the file for the host that measured the run and refuse
+   to score without one (`--noise-floor none` scores against the flat 5 %
+   instead). Measure a floor over the suite it will judge:
+   `pixi run bench-noise-floor --suite standard -o <file>` for the full
+   scorecard. The gate workflow's `noise-floor` mode measures one on a
+   GitHub runner.
 5. **Give a verdict.** `pixi run bench-compare` reports per case the ratio
    candidate / baseline time (below 1: the candidate is faster) with a 95 %
    bootstrap CI, paired by round when both arms come from one interleaved

@@ -182,6 +182,45 @@ def _key(row: Mapping[str, object]) -> tuple[str, ...]:
 
 SCOPES = ("within", "across")
 
+BASELINES = Path(__file__).resolve().parent / "baselines"
+
+
+def platform_floor_path(
+    kind: str = "gate", host: tuple[str, str] | None = None
+) -> Path:
+    """The noise-floor CSV for the machine class this process runs on.
+
+    A floor describes only the machine it was measured on, so each platform
+    has its own file, ``<kind>-noise-floor-<system>-<machine>.csv``
+    (``linux-x86_64``, ``linux-aarch64``, ``darwin-arm64``). ``host`` is a
+    ``(system, machine)`` pair; the default is this process's.
+    """
+    import platform
+
+    system, machine = host or (platform.system(), platform.machine())
+    system, machine = system.lower(), machine.lower()
+    return BASELINES / f"{kind}-noise-floor-{system}-{machine}.csv"
+
+
+def resolve_floor_arg(
+    value: Path | None, host: tuple[str, str] | None = None
+) -> Path | None:
+    """``--noise-floor``: unset means the host's file, ``none`` no floor.
+
+    A floor file that does not exist is an error, not an empty floor: a
+    verdict judged against no floor (or another machine's) looks valid.
+    """
+    if value is not None and str(value) == "none":
+        return None
+    path = value if value is not None else platform_floor_path(host=host)
+    if not path.is_file():
+        raise SystemExit(
+            f"no noise floor at {path}. Measure one on this machine "
+            f"(pixi run bench-noise-floor --suite standard -o {path}) "
+            "or pass --noise-floor none for the flat --min-effect."
+        )
+    return path
+
 
 @dataclass
 class NoiseFloor:

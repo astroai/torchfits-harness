@@ -16,8 +16,11 @@ Measure it on the machine class that runs the comparisons: a floor from a
 laptop does not transfer to a CI runner. ``--merge`` adds sessions to an
 existing file.
 
-    pixi run bench-noise-floor --subject dist/torchfits-*.whl \\
-        -o benchmarks/baselines/gate-noise-floor-linux-x86_64.csv
+    pixi run bench-noise-floor --subject dist/torchfits-*.whl --suite standard \\
+        -o benchmarks/baselines/gate-noise-floor-$(uname -s | tr A-Z a-z)-$(uname -m).csv
+
+``scorecard`` and ``bench-gate`` load the file named for the host that
+measured the run (``benchmarks.bench_stats.platform_floor_path``).
 """
 
 from __future__ import annotations

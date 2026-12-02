@@ -40,7 +40,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_FLOOR = ROOT / "benchmarks" / "baselines" / "gate-noise-floor-linux-x86_64.csv"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from benchmarks.bench_stats import resolve_floor_arg  # noqa: E402
 
 
 def _parse_args() -> argparse.Namespace:
@@ -65,8 +68,9 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument(
         "--noise-floor",
         type=Path,
-        default=DEFAULT_FLOOR,
-        help="Per-case floor CSV ('none' for the flat --min-effect)",
+        default=None,
+        help="Per-case floor CSV (default: this platform's; 'none' for the "
+        "flat --min-effect)",
     )
     p.add_argument("--floor-scale", type=float, default=1.5)
     p.add_argument("--min-effect", type=float, default=0.05)
@@ -84,7 +88,9 @@ def _parse_args() -> argparse.Namespace:
     )
     p.add_argument("--run-id", default="")
     p.add_argument("--output-dir", type=Path, default=Path("benchmarks_results"))
-    return p.parse_args()
+    args = p.parse_args()
+    args.noise_floor = resolve_floor_arg(args.noise_floor)
+    return args
 
 
 def _bench(
@@ -130,7 +136,7 @@ def _compare(args: argparse.Namespace, run_dir: Path) -> set[str]:
             "--cand-subject",
             "candidate",
         ]
-    if str(args.noise_floor) != "none" and args.noise_floor.is_file():
+    if args.noise_floor is not None:
         cmd += ["--noise-floor", str(args.noise_floor)]
     cmd += [
         "--floor-scale",

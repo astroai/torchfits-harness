@@ -92,6 +92,58 @@ def test_verdict_ignores_sub_timer_deltas() -> None:
     assert verdict(2.0, 1.9, 2.1, floor=0.05, abs_delta_s=5e-7, min_abs_s=1e-6) == "tie"
 
 
+def test_noise_floor_is_per_platform_and_never_silently_missing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import platform
+
+    from benchmarks import bench_stats
+
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    assert bench_stats.platform_floor_path().name == (
+        "gate-noise-floor-linux-aarch64.csv"
+    )
+    monkeypatch.setattr(bench_stats, "BASELINES", tmp_path)
+    with pytest.raises(SystemExit, match="no noise floor"):
+        bench_stats.resolve_floor_arg(None)
+    with pytest.raises(SystemExit, match="no noise floor"):
+        bench_stats.resolve_floor_arg(tmp_path / "missing.csv")
+    assert bench_stats.resolve_floor_arg(Path("none")) is None
+    floor = tmp_path / "gate-noise-floor-linux-aarch64.csv"
+    floor.write_text("scope,domain,case_id\n")
+    assert bench_stats.resolve_floor_arg(None) == floor
+
+
+def _load_scorecard():
+    spec = importlib.util.spec_from_file_location(
+        "scorecard", ROOT / "scripts" / "scorecard.py"
+    )
+    assert spec and spec.loader
+    sc = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = sc
+    spec.loader.exec_module(sc)
+    return sc
+
+
+def test_scorecard_rerender_uses_the_runs_own_host(tmp_path: Path) -> None:
+    sc = _load_scorecard()
+    run = tmp_path / "run"
+    run.mkdir()
+    header = "run_id,case_id,library,subject,status,time_s,host\n"
+    (run / "results.csv").write_text(
+        header + "r,c,torchfits,candidate,OK,1,Linux-aarch64\n"
+    )
+    assert sc.run_host(run) == ("Linux", "aarch64")
+    (run / "results.csv").write_text(
+        header
+        + "r,c,torchfits,candidate,OK,1,Linux-aarch64\n"
+        + "r,c,astropy,candidate,OK,1,Darwin-arm64\n"
+    )
+    with pytest.raises(SystemExit, match="one host"):
+        sc.run_host(run)
+
+
 def test_noise_floor_roundtrip_scopes_fallbacks_and_merge(tmp_path: Path) -> None:
     nf = NoiseFloor.empty(scale=1.0, minimum=0.0)
     k1 = ("table", "t1", "read_full", "torchfits", "default", "auto")
@@ -134,7 +186,7 @@ def _write_run(
     run = root / name
     run.mkdir()
     cols = ["run_id", "domain", "case_id", "operation", "library", "method", "mode"]
-    cols += ["mmap_target", "subject", "status", "skip_reason", "time_s"]
+    cols += ["mmap_target", "subject", "status", "skip_reason", "time_s", "host"]
     with (
         (run / "results.csv").open("w", newline="") as fh,
         gzip.open(run / "samples.csv.gz", "wt", newline="") as sfh,
@@ -149,7 +201,7 @@ def _write_run(
                 w.writerow(
                     [name, "image", case_id, "read_full", lib, lib, "default", "auto"]
                     + [subject, "OK" if ok else "ERROR", "" if ok else "boom"]
-                    + [float(np.median(x)) if ok else ""]
+                    + [float(np.median(x)) if ok else "", "Linux-x86_64"]
                 )
                 rounds = np.arange(x.size) % 12
                 for v, r in zip(x, rounds):
@@ -247,14 +299,8 @@ def test_gate_suite_covers_every_domain_and_each_case_is_complete() -> None:
 def test_scorecard_scores_cases_comparators_releases_and_deficits(
     tmp_path: Path,
 ) -> None:
-    """H5: one page with per-case verdicts, per-comparator counts, releases."""
-    spec = importlib.util.spec_from_file_location(
-        "scorecard", ROOT / "scripts" / "scorecard.py"
-    )
-    assert spec and spec.loader
-    sc = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = sc
-    spec.loader.exec_module(sc)
+    """One page with per-case verdicts, per-comparator counts, releases."""
+    sc = _load_scorecard()
 
     rng = np.random.default_rng(5)
 
@@ -279,9 +325,7 @@ def test_scorecard_scores_cases_comparators_releases_and_deficits(
             ("", "cfitsio"): {"fast": arm(1.0), "even": arm(1.01), "slow": arm(1.0)},
         },
     )
-    args = sc._parse_args(
-        ["--run", str(run), "--noise-floor", str(tmp_path / "none.csv")]
-    )
+    args = sc._parse_args(["--run", str(run), "--noise-floor", "none"])
     md = sc.render(run, args)
     assert "## Per comparator" in md and "## Per case" in md
     assert "**1 win, 1 tie, 1 loss**" in md

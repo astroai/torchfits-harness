@@ -34,7 +34,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import platform
 import sys
 import time
 from pathlib import Path
@@ -49,11 +48,10 @@ for p in (ROOT, ROOT / "scripts"):
 
 import bench_compare as bc  # noqa: E402
 
-from benchmarks.bench_stats import NoiseFloor, geomean  # noqa: E402
+from benchmarks.bench_stats import NoiseFloor, geomean, resolve_floor_arg  # noqa: E402
 from benchmarks.comparators import UNAVAILABLE  # noqa: E402
 from benchmarks.config import DEFAULT_OUTPUT_DIR  # noqa: E402
 
-DEFAULT_FLOOR = ROOT / "benchmarks" / "baselines" / "gate-noise-floor-linux-x86_64.csv"
 CAUSES = ROOT / "benchmarks" / "baselines" / "deficit_causes.json"
 
 PROFILES: dict[str, list[str]] = {
@@ -96,7 +94,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--run", type=Path, default=None, help="Render this run, no timing")
     p.add_argument("--run-id", default="")
     p.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
-    p.add_argument("--noise-floor", type=Path, default=DEFAULT_FLOOR)
+    p.add_argument(
+        "--noise-floor",
+        type=Path,
+        default=None,
+        help="Per-case floor CSV (default: this platform's; 'none' for none)",
+    )
     p.add_argument("--floor-scale", type=float, default=1.5)
     p.add_argument("--min-effect", type=float, default=0.05)
     p.add_argument("--min-abs-us", type=float, default=1.0)
@@ -106,7 +109,23 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         nargs=argparse.REMAINDER,
         help="After --: extra bench-ab arguments (override the profile)",
     )
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    host = run_host(args.run) if args.run else None
+    args.noise_floor = resolve_floor_arg(args.noise_floor, host)
+    return args
+
+
+def run_host(run_dir: Path) -> tuple[str, str]:
+    """The ``(system, machine)`` a bench-ab run was measured on.
+
+    bench-ab writes it to every row of ``results.csv`` (``host``, e.g.
+    ``Linux-x86_64``); a run that mixes hosts cannot be scored.
+    """
+    hosts = set(bc.load_run(str(run_dir)).rows["host"].dropna().astype(str))
+    if len(hosts) != 1:
+        raise SystemExit(f"{run_dir}: expected one host in results.csv, got {hosts}")
+    system, _, machine = hosts.pop().partition("-")
+    return system, machine
 
 
 def _release_name(spec: str) -> str:
@@ -137,7 +156,7 @@ def run_bench(args: argparse.Namespace) -> Path:
 
 
 def _floor(args: argparse.Namespace) -> NoiseFloor:
-    if args.noise_floor and args.noise_floor.is_file():
+    if args.noise_floor is not None:
         return NoiseFloor.load(
             args.noise_floor, scale=args.floor_scale, minimum=args.min_effect
         )
@@ -265,7 +284,7 @@ def render(run_dir: Path, args: argparse.Namespace) -> str:
         f"Run `{run.label}` ({meta.get('settings', {}).get('suite', '?')} suite, "
         f"{'profile ' + args.profile if args.run is None else 're-rendered'}), "
         f"{meta.get('started', '?')}, "
-        f"{platform.system()} {platform.machine()}, "
+        f"{' '.join(run_host(run_dir))}, "
         f"{meta.get('elapsed_s', '?')} s. Candidate: torchfits "
         f"{cv.get('torchfits', '?')} ({cv.get('source', cv.get('spec', '?'))}), "
         f"torch {cv.get('torch', '?')}."
@@ -287,7 +306,7 @@ def render(run_dir: Path, args: argparse.Namespace) -> str:
     floor_desc = (
         f"`{args.noise_floor.relative_to(ROOT) if args.noise_floor.is_relative_to(ROOT) else args.noise_floor}` "
         f"(same-session floors) × {args.floor_scale}, never below {args.min_effect:.0%}"
-        if args.noise_floor and args.noise_floor.is_file()
+        if args.noise_floor is not None
         else f"none measured: flat {args.min_effect:.0%}"
     )
     out += [
