@@ -1,0 +1,75 @@
+name: Scorecard
+
+# A release scorecard (or the noise floor it is judged against) on a GitHub
+# runner, for machine classes there is no quiet host for, such as Linux
+# aarch64. Manual only. Measure the runner's floor first and commit it as
+# benchmarks/baselines/gate-noise-floor-linux-<machine>.csv: the scorecard
+# refuses to score without the floor for its host. Results are uploaded as an
+# artifact and published by hand (docs/assets/bench/<run-id>/).
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label
+        type: choice
+        options: [ubuntu-24.04-arm, ubuntu-latest]
+        default: ubuntu-24.04-arm
+      mode:
+        description: noise-floor (same build twice) or scorecard
+        type: choice
+        options: [noise-floor, scorecard]
+        default: scorecard
+      subject:
+        description: torchfits to measure (pip spec or wheel URL)
+        required: true
+      release:
+        description: Earlier release the scorecard compares with
+        default: torchfits==1.3.3
+
+permissions:
+  contents: read
+
+jobs:
+  scorecard:
+    name: ${{ inputs.mode }} (${{ inputs.runner }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          frozen: true
+
+      - name: Install the subject
+        env:
+          SUBJECT: ${{ inputs.subject }}
+        run: |
+          pixi run subject "$SUBJECT"
+          pixi run python -c "import torchfits_harness; print('subject:', torchfits_harness.subject())"
+
+      - name: Measure the noise floor
+        if: inputs.mode == 'noise-floor'
+        env:
+          SUBJECT: ${{ inputs.subject }}
+        run: |
+          FLOOR="benchmarks_results/gate-noise-floor-linux-$(uname -m).csv"
+          pixi run bench-noise-floor --subject "$SUBJECT" --suite standard -o "$FLOOR"
+          cat "$FLOOR" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the full scorecard
+        if: inputs.mode == 'scorecard'
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          RUN_ID="scorecard_linux_$(uname -m)_$(date -u +%Y%m%d_%H%M%S)"
+          pixi run scorecard --profile full --release "$RELEASE" --run-id "$RUN_ID"
+          cat "benchmarks_results/$RUN_ID/scorecard.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.mode }}-${{ github.run_id }}
+          path: benchmarks_results/
