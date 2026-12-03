@@ -82,7 +82,8 @@ launch_session() {
   # The subject and the lane settings reach the session only if passed here.
   local var
   for var in TORCHFITS_WHEEL TORCHFITS_VERSION TORCHFITS_LANE_SECS TORCHFITS_SCORECARD_RELEASE \
-      TORCHFITS_NUM_THREADS TORCHFITS_SWEEP_FILTER TORCHFITS_SWEEP_THREADS TORCHFITS_SWEEP_VAR; do
+      TORCHFITS_NUM_THREADS TORCHFITS_SWEEP_FILTER TORCHFITS_SWEEP_THREADS TORCHFITS_SWEEP_VAR \
+      TFH_REMOTE_PUBLIC; do
     [[ -n "${!var:-}" ]] && extra_env+=" --env ${var}=${!var}"
   done
 

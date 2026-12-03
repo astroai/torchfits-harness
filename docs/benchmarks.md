@@ -313,6 +313,17 @@ The `vos_*` cases run only where `TFH_REMOTE_VOS` names a VOSpace container
 `$SLURM_TMPDIR` or `/scratch`). GPU idle fraction is the ML lane's
 metric, not measured here.
 
+The `pub_*` cases run only with `TFH_REMOTE_PUBLIC=1`. They read two public
+files from STScI's open-data bucket on AWS (us-east-1) with no credentials: an
+HST ACS drizzled image (224 MB, `stpubdata/hst/public/j8pu/...`) and a
+Pan-STARRS1 RICE-compressed stack (68 MB,
+`stpubdata/panstarrs/ps1/public/rings.v3.skycell/...`). Every arm reads
+anonymously: torchfits with `AWS_SKIP_SIGNATURE`, s3fs with `anon=True`,
+obstore with `skip_signature`, aws and s5cmd with `--no-sign-request`. They
+show torchfits on an archive the team does not run, across a real WAN. No
+proxy sits on that path, so they record time and payload but not network bytes
+or requests.
+
 ### The torchfits arm
 
 Every case calls torchfits through `benchmarks/remote/tf_adapter.py`, so a

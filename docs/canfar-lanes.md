@@ -40,7 +40,7 @@ fetches it into `benchmarks_results/<run id>-<tag>/`.
 | `bench-megacam` | cutouts, median stack, HTTP stream, science pipeline (bounded; `TORCHFITS_MEGACAM_FILES/HDUS`) |
 | `cfitsio-direct` | pure-C CFITSIO microbench built against the vendored tree |
 | `thread-sweep` | subject vs release on the cases in `TORCHFITS_SWEEP_FILTER` for each `TORCHFITS_SWEEP_THREADS` value of `TORCHFITS_SWEEP_VAR` (default the pool size), one session (not in `all`) |
-| `remote` | uploads the remote tier to VOSpace and `/arc/projects/astroai/tfh-bench`, then times torchfits against vcp/vos and cp/rsync staging into `/scratch` (`canfar_remote_lane.sh`); object storage when `TFH_REMOTE_S3_BUCKET` and keys are set (not in `all`) |
+| `remote` | uploads the remote tier to VOSpace and `/arc/projects/astroai/tfh-bench`, then times torchfits against vcp/vos and cp/rsync staging into `/scratch` (`canfar_remote_lane.sh`); object storage when `TFH_REMOTE_S3_BUCKET` and keys are set; public STScI data on AWS with `TFH_REMOTE_PUBLIC=1` (not in `all`) |
 | `bench-gpu` | GPU memory suite and the dark→blank denoiser (GPU session only) |
 
 ## Data on the scratch volume

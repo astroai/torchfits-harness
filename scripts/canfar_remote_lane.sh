@@ -26,6 +26,7 @@
 #   TFH_REMOTE_S3_ENDPOINT     e.g. https://object-arbutus.alliancecan.ca
 #   TFH_REMOTE_VOS             e.g. vos:<user>/tfh-bench/ci
 #   TFH_REMOTE_HTTP            optional HTTPS base URL serving the tier
+#   TFH_REMOTE_PUBLIC=1        also time public open data (STScI on AWS, anonymous)
 #   TFH_FS_SOURCE              /arc/projects/<proj>/tfh-bench/ci (staging cases)
 #   TFH_SCRATCH                session-local disk (default /scratch)
 set -euo pipefail

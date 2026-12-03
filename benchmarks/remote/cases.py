@@ -1,7 +1,8 @@
 """The ``remote`` suite for ``bench_ab``: remote workflows, cold and warm.
 
 Each case is one task on one source (``http``: the throttled HTTP server;
-``s3``: MinIO behind the throttling proxy; ``fs``: a local directory standing
+``s3``: MinIO behind the throttling proxy; ``pub``: public archive files in
+open-data S3 buckets, read anonymously; ``fs``: a local directory standing
 in for ``$PROJECT``), timed for torchfits (``tf_adapter``) and for the
 alternative workflows: astropy ``fits.open(url,
 use_fsspec=True)`` and ``.section``, fsspec/s3fs/obstore raw reads,
@@ -58,7 +59,35 @@ def data_dir() -> Path:
     return Path(_env("TFH_REMOTE_DATA"))
 
 
+# Public archive files in AWS open-data buckets (us-east-1), read anonymously
+# (``pub`` cases, ``TFH_REMOTE_PUBLIC=1``). Each path starts with its bucket.
+# Sizes and HDU layouts were read from the objects on 2026-12-03; the cutout
+# boxes are (x1, y1, x2, y2) inside the image HDU.
+PUBLIC_FILES: dict[str, dict[str, Any]] = {
+    "hst_drc": {
+        # HST ACS drizzled image: SCI is HDU 1, 4420 x 4224 float32.
+        "path": "stpubdata/hst/public/j8pu/j8pu0y010/j8pu0y010_drc.fits",
+        "bytes": 224202240,
+        "hdu": 1,
+        "cutout": [2000, 2000, 2256, 2256],
+        "itemsize": 4,
+    },
+    "ps1_rice": {
+        # Pan-STARRS1 r-band stack: HDU 1 is RICE_1, 6240 x 6243, scaled int16.
+        "path": "stpubdata/panstarrs/ps1/public/rings.v3.skycell/1334/045/"
+        "rings.v3.skycell.1334.045.stk.r.unconv.fits",
+        "bytes": 67553280,
+        "hdu": 1,
+        "cutout": [3000, 3000, 3256, 3256],
+        "itemsize": 4,
+    },
+}
+PUBLIC_REGION = "us-east-1"
+
+
 def entry(name: str) -> dict[str, Any]:
+    if name in PUBLIC_FILES:
+        return dict(PUBLIC_FILES[name])
     return dict(manifest()["files"][name])
 
 
@@ -90,6 +119,13 @@ class Source:
             self.ctl = _env("TFH_REMOTE_S3_CTL") if self.counted else ""
             # Keys under a prefix let one bucket hold several tiers.
             self.prefix = os.environ.get("TFH_REMOTE_S3_PREFIX", "").strip("/")
+        elif kind == "pub":
+            if os.environ.get("TFH_REMOTE_PUBLIC", "").strip() != "1":
+                raise SkipArm(
+                    "TFH_REMOTE_PUBLIC unset: the public-bucket cases read AWS "
+                    "open data over the internet"
+                )
+            self.counted = False
         elif kind == "vos":
             base = os.environ.get("TFH_REMOTE_VOS", "").strip()
             if not base:
@@ -112,17 +148,32 @@ class Source:
             return f"{self.base}/{rel}"
         if self.kind == "s3":
             return f"s3://{self.bucket}/{self._rel(rel)}"
+        if self.kind == "pub":
+            return f"s3://{rel}"
         return str(data_dir() / rel)
 
     def key(self, rel: str) -> str:
         """``bucket/key`` (s3fs, rclone)."""
+        if self.kind == "pub":
+            return rel
         return f"{self.bucket}/{self._rel(rel)}"
 
     def object(self, rel: str) -> str:
         """The key inside the bucket (obstore)."""
+        if self.kind == "pub":
+            return rel.split("/", 1)[1]
         return self._rel(rel)
 
+    def store_bucket(self, rel: str) -> str:
+        """The bucket holding ``rel`` (obstore)."""
+        if self.kind == "pub":
+            return rel.split("/", 1)[0]
+        return self.bucket
+
     def endpoint_args(self) -> list[str]:
+        """Global flags for the S3 CLIs (s5cmd before the command, aws after)."""
+        if self.kind == "pub":
+            return ["--no-sign-request"]
         return ["--endpoint-url", self.endpoint] if self.endpoint else []
 
     def reset(self) -> None:
@@ -260,9 +311,16 @@ def _s3_settings() -> dict[str, str | None]:
     }
 
 
-def _s3fs() -> Any:
+def _s3fs(src: Source | None = None) -> Any:
     import s3fs
 
+    if src is not None and src.kind == "pub":
+        return s3fs.S3FileSystem(
+            anon=True,
+            client_kwargs={"region_name": PUBLIC_REGION},
+            skip_instance_cache=True,
+            use_listings_cache=False,
+        )
     st = _s3_settings()
     kw: dict[str, Any] = {"region_name": st["region"]}
     if st["endpoint"]:
@@ -276,9 +334,11 @@ def _s3fs() -> Any:
     )
 
 
-def _obstore() -> Any:
+def _obstore(src: Source | None = None, rel: str = "") -> Any:
     from obstore.store import S3Store
 
+    if src is not None and src.kind == "pub":
+        return S3Store(src.store_bucket(rel), region=PUBLIC_REGION, skip_signature=True)
     st = _s3_settings()
     kw: dict[str, Any] = {"region": st["region"]}
     if st["key"]:
@@ -291,17 +351,44 @@ def _obstore() -> Any:
     return S3Store(_env("TFH_REMOTE_S3_BUCKET"), **kw)
 
 
+def _anonymous(fn: Callable[[], Any]) -> Callable[[], Any]:
+    """Run a torchfits call with unsigned S3 requests (its obstore backend reads
+    the standard AWS variables), restoring the environment afterwards."""
+
+    def call() -> Any:
+        saved = {k: os.environ.get(k) for k in ("AWS_SKIP_SIGNATURE", "AWS_REGION")}
+        os.environ["AWS_SKIP_SIGNATURE"] = "true"
+        os.environ["AWS_REGION"] = PUBLIC_REGION
+        try:
+            return fn()
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    return call
+
+
 def _get(src: Source, rels: Sequence[str], dest: Path) -> list[Path]:
     """Stage files with fsspec (HTTP) or s3fs (S3): one concurrent batch."""
     outs = [dest / Path(r).name for r in rels]
     if src.kind == "http":
         _http_fs().get([src.url(r) for r in rels], [str(o) for o in outs])
     else:
-        _s3fs().get([src.key(r) for r in rels], [str(o) for o in outs])
+        _s3fs(src).get([src.key(r) for r in rels], [str(o) for o in outs])
     return outs
 
 
 def _fsspec_open_kwargs(src: Source) -> dict[str, Any]:
+    if src.kind == "pub":
+        return {
+            "fsspec_kwargs": {
+                "anon": True,
+                "client_kwargs": {"region_name": PUBLIC_REGION},
+            }
+        }
     if src.kind == "s3":
         st = _s3_settings()
         ck: dict[str, Any] = {"region_name": st["region"]}
@@ -326,11 +413,11 @@ def _astropy_open(src: Source, rel: str) -> Any:
 
 
 def _astropy_name(kind: str) -> str:
-    return "astropy_fsspec_s3" if kind == "s3" else "astropy_fsspec"
+    return "astropy_fsspec_s3" if kind in ("s3", "pub") else "astropy_fsspec"
 
 
 def _raw_arm_name(kind: str) -> str:
-    return "s3fs" if kind == "s3" else "fsspec"
+    return "s3fs" if kind in ("s3", "pub") else "fsspec"
 
 
 def _astropy_arm(src: Source) -> str:
@@ -356,8 +443,9 @@ def _fetch_one(kind: str, name: str) -> dict[str, Factory]:
         tfa.require_source(url)
         (cache,) = _dirs(t, "cache")
         tfa.use_cache_dir(cache)
+        fetch = lambda: tfa.fetch(url, cache)  # noqa: E731
         return Call(
-            lambda: tfa.fetch(url, cache),
+            _anonymous(fetch) if kind == "pub" else fetch,
             src,
             payload_bytes=entry(name)["bytes"],
             cold=[cache],
@@ -384,12 +472,12 @@ def _fetch_one(kind: str, name: str) -> dict[str, Factory]:
         if src.kind == "http":
             _http_fs().get_file(src.url(rel), str(out))
         else:
-            _s3fs().get_file(src.key(rel), str(out))
+            _s3fs(src).get_file(src.key(rel), str(out))
 
     def _obs(src: Source, rel: str, out: Path) -> None:
         import obstore
 
-        res = obstore.get(_obstore(), src.object(rel))
+        res = obstore.get(_obstore(src, rel), src.object(rel))
         with out.open("wb") as fh:
             for chunk in res.stream(min_chunk_size=8 << 20):
                 fh.write(chunk)
@@ -398,7 +486,19 @@ def _fetch_one(kind: str, name: str) -> dict[str, Factory]:
         _run(["s5cmd", *src.endpoint_args(), "cp", src.url(rel), str(out)])
 
     def _aws(src: Source, rel: str, out: Path) -> None:
-        _run(["aws", "s3", "cp", "--only-show-errors", src.url(rel), str(out)])
+        extra = ["--region", PUBLIC_REGION] if src.kind == "pub" else []
+        _run(
+            [
+                "aws",
+                "s3",
+                "cp",
+                "--only-show-errors",
+                *src.endpoint_args(),
+                *extra,
+                src.url(rel),
+                str(out),
+            ]
+        )
 
     def _rclone(src: Source, rel: str, out: Path) -> None:
         if src.kind == "http":
@@ -421,8 +521,9 @@ def _fetch_one(kind: str, name: str) -> dict[str, Factory]:
         impls["vos_client"] = raw("vos_client", _vosc)
         return impls
     impls[_raw_arm_name(kind)] = raw(_raw_arm_name(kind), _fsspec)
-    impls["rclone"] = raw("rclone", _rclone)
-    if kind == "s3":
+    if kind != "pub":  # rclone's remote is configured for the lane's own bucket
+        impls["rclone"] = raw("rclone", _rclone)
+    if kind in ("s3", "pub"):
         impls["obstore"] = raw("obstore", _obs)
         impls["s5cmd"] = raw("s5cmd", _s5)
         impls["awscli"] = raw("awscli", _aws)
@@ -452,7 +553,7 @@ def _image_cold(
         else:
             fn = lambda: tfa.cutout(url, hdu, e["cutout"])  # noqa: E731
         return Call(
-            fn,
+            _anonymous(fn) if kind == "pub" else fn,
             src,
             payload_bytes=_payload(e, op),
             cold=[cache],
@@ -509,8 +610,12 @@ def _image_cold(
             if src.kind == "http":
                 fs, path = _http_fs(), src.url(e["path"])
             else:
-                fs, path = _s3fs(), src.key(e["path"])
-            return Call(lambda: fs.cat_file(path, 0, 2880), src, payload_bytes=2880)
+                fs, path = _s3fs(src), src.key(e["path"])
+            # Keywords: s3fs takes version_id before start/end, so positional
+            # (0, 2880) read from byte 2880 to the end of the file.
+            return Call(
+                lambda: fs.cat_file(path, start=0, end=2880), src, payload_bytes=2880
+            )
 
         impls[_raw_arm_name(kind)] = raw
     impls["fitsio_staged"] = staged
@@ -522,7 +627,8 @@ def _payload(e: dict[str, Any], op: str) -> int:
         return 2880
     if op == "cutout":
         x1, y1, x2, y2 = e["cutout"]
-        return (x2 - x1) * (y2 - y1) * (2 if "rice" in e["path"] else 4)
+        itemsize = e.get("itemsize", 2 if "rice" in e["path"] else 4)
+        return (x2 - x1) * (y2 - y1) * int(itemsize)
     return int(e["bytes"])
 
 
@@ -760,7 +866,7 @@ def _fetch_many(kind: str) -> dict[str, Factory]:
     def _obs(src: Source, rels: list[str], dest: Path) -> None:
         import obstore
 
-        store = _obstore()
+        store = _obstore(src, rels[0])
 
         def one(rel: str) -> None:
             (dest / Path(rel).name).write_bytes(
@@ -867,9 +973,7 @@ def _stage_dir(which: str) -> dict[str, Factory]:
             if name == "torchfits":
                 tfa.require_source(str(s))
                 if not tfa.has_stage():
-                    raise SkipArm(
-                        "torchfits.stage is not in this subject yet"
-                    )
+                    raise SkipArm("torchfits.stage is not in this subject yet")
             n = sum(1 for p in s.iterdir() if p.is_file())
             return Call(
                 lambda: how(s, dest / "out"),
@@ -1203,6 +1307,37 @@ REMOTE_CASES: list[Case] = [
         "epoch",
         _loader("s3", mode="epoch_warm"),
         "DataLoader epoch over 128 objects, warm cache",
+    ),
+    # -- public archive files in AWS open-data buckets (TFH_REMOTE_PUBLIC=1) ----
+    _c(
+        "pub_header_cold",
+        "first_byte",
+        _image_cold("pub", "hst_drc", op="header"),
+        "primary header of a 224 MB public HST image, cold, anonymous S3",
+    ),
+    _c(
+        "pub_cutout_cold",
+        "cutout",
+        _image_cold("pub", "hst_drc", op="cutout"),
+        "256x256 cutout of a public HST image (4420x4224 float32), cold",
+    ),
+    _c(
+        "pub_cutout_rice_cold",
+        "cutout",
+        _image_cold("pub", "ps1_rice", op="cutout"),
+        "256x256 cutout of a public RICE Pan-STARRS stack (6240x6243), cold",
+    ),
+    _c(
+        "pub_read_cold",
+        "read",
+        _image_cold("pub", "hst_drc", op="read"),
+        "read the 75 MB SCI image of a public HST file, cold",
+    ),
+    _c(
+        "pub_fetch_cold",
+        "fetch",
+        _fetch_one("pub", "ps1_rice"),
+        "fetch one 68 MB public Pan-STARRS stack to local disk, cold",
     ),
     # -- CANFAR VOSpace (real endpoint only: TFH_REMOTE_VOS) -------------------
     _c(
