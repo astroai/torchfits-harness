@@ -79,7 +79,8 @@ launch_session() {
   [[ "$gpu" == "1" ]] && gpu_args="--gpu 1"
   # The subject and the lane settings reach the session only if passed here.
   local var
-  for var in TORCHFITS_WHEEL TORCHFITS_VERSION TORCHFITS_LANE_SECS TORCHFITS_SCORECARD_RELEASE; do
+  for var in TORCHFITS_WHEEL TORCHFITS_VERSION TORCHFITS_LANE_SECS TORCHFITS_SCORECARD_RELEASE \
+      TORCHFITS_NUM_THREADS; do
     [[ -n "${!var:-}" ]] && extra_env+=" --env ${var}=${!var}"
   done
 
