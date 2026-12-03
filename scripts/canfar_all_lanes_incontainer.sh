@@ -464,8 +464,8 @@ lane_thread_sweep() {
 # fork's) for the thread-sweep and probe-where lanes, timed alongside the
 # installed subject and the release. Not NAME=SPEC: the platform drops an
 # --env value that contains `=`. A git+ subject is built into a wheel once
-# per lane (zlib headers exported in the lane's own shell), so every step
-# times one build. EXTRA_SUBJECTS holds them as NAME=SPEC (bench_ab's form).
+# per run (zlib headers exported in the lane's own shell), so every lane and
+# step times one build. EXTRA_SUBJECTS holds them as NAME=SPEC (bench_ab's form).
 EXTRA_SUBJECTS=()
 resolve_extra_subjects() {
   local item spec name wheels
@@ -481,7 +481,9 @@ resolve_extra_subjects() {
       ensure_cfitsio_build_deps || return 1
       wheels="${RUN_DIR}/_wheels/${name}"
       mkdir -p "$wheels"
-      {
+      # Lanes run in their own shells: a later lane reuses the wheel an
+      # earlier one built in this run.
+      ls "$wheels"/torchfits-*.whl >/dev/null 2>&1 || {
         git clone --depth 1 --branch "${url##*@}" "${url%@*}" "$src" \
           && (cd "$src" && bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt) \
           && "$ENV_PY" -m pip wheel --no-deps -w "$wheels" "$src"
