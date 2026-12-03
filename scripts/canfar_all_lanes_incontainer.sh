@@ -134,7 +134,38 @@ else
   # Unpinned: the latest release is the default subject.
   WHEEL_SPEC="torchfits"
 fi
+# The CFITSIO oracle, the direct microbench and a subject built from source all
+# `find_package(ZLIB REQUIRED)`,
+# and the image ships the zlib runtime without headers. Without a prefix the
+# configure fails and the oracle tests turn into silent skips, which is how a
+# lane can look green while proving nothing about pure CFITSIO.
+ensure_cfitsio_build_deps() {
+  local prefix
+  for prefix in "${CONDA_PREFIX:-}" /usr/local /usr; do
+    [[ -n "$prefix" && -f "${prefix}/include/zlib.h" ]] && {
+      export ZLIB_ROOT="$prefix"
+      echo "zlib: ${prefix}"
+      return 0
+    }
+  done
+  prefix="${DATA_ROOT}/deps/zlib"
+  if [[ ! -f "${prefix}/include/zlib.h" ]]; then
+    local src="${DATA_ROOT}/deps/src"
+    mkdir -p "$src" "$prefix"
+    echo "--- building zlib 1.3.1 into ${prefix}"
+    curl -fsSL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \
+      | tar -xz -C "$src" || return 1
+    ( cd "${src}/zlib-1.3.1" && ./configure --prefix="$prefix" >/dev/null \
+        && make -j"$(nproc)" >/dev/null && make install >/dev/null ) || return 1
+  fi
+  export ZLIB_ROOT="$prefix"
+  echo "zlib: ${prefix}"
+}
+
 echo "subject spec: ${WHEEL_SPEC}"
+case "$WHEEL_SPEC" in
+  git+* | *.tar.gz | */) ensure_cfitsio_build_deps || { echo "FAIL: zlib for the source build"; exit 1; } ;;
+esac
 "$ENV_PY" -m pip install -q --no-cache-dir --no-deps "$WHEEL_SPEC" \
   > "${LOG_DIR}/subject.log" 2>&1 || {
   tail -20 "${LOG_DIR}/subject.log"
@@ -231,33 +262,6 @@ run_with_cap() {
     waited=$(( waited + 5 ))
   done
   wait "$pid"
-}
-
-# The CFITSIO oracle and the direct microbench both `find_package(ZLIB REQUIRED)`,
-# and the image ships the zlib runtime without headers. Without a prefix the
-# configure fails and the oracle tests turn into silent skips, which is how a
-# lane can look green while proving nothing about pure CFITSIO.
-ensure_cfitsio_build_deps() {
-  local prefix
-  for prefix in "${CONDA_PREFIX:-}" /usr/local /usr; do
-    [[ -n "$prefix" && -f "${prefix}/include/zlib.h" ]] && {
-      export ZLIB_ROOT="$prefix"
-      echo "zlib: ${prefix}"
-      return 0
-    }
-  done
-  prefix="${DATA_ROOT}/deps/zlib"
-  if [[ ! -f "${prefix}/include/zlib.h" ]]; then
-    local src="${DATA_ROOT}/deps/src"
-    mkdir -p "$src" "$prefix"
-    echo "--- building zlib 1.3.1 into ${prefix}"
-    curl -fsSL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \
-      | tar -xz -C "$src" || return 1
-    ( cd "${src}/zlib-1.3.1" && ./configure --prefix="$prefix" >/dev/null \
-        && make -j"$(nproc)" >/dev/null && make install >/dev/null ) || return 1
-  fi
-  export ZLIB_ROOT="$prefix"
-  echo "zlib: ${prefix}"
 }
 
 fetch_corpus() {
