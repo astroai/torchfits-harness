@@ -57,7 +57,9 @@ RUN_ID="${TORCHFITS_ALL_RUN_ID:-lanes_$(date -u +%Y%m%d_%H%M%S)}"
 
 if [[ -n "$COLLECT_DIR" ]]; then
   OUT="$(cd "$COLLECT_DIR" && pwd)"
+  # The local directory is canfar_<run id>; the sessions publish under <run id>.
   RUN_ID="$(basename "$OUT")"
+  RUN_ID="${RUN_ID#canfar_}"
 else
   OUT="${ROOT_DIR}/benchmarks_results/canfar_${RUN_ID}"
   mkdir -p "$OUT"
