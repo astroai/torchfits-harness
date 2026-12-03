@@ -1,15 +1,15 @@
 {
   "_doc": "Measured causes and accepted reasons for scorecard losses (scripts/scorecard.py). Key: case_id, or case_id:comparator for one comparator only. Measured on linux-x86_64, 4 shared cores, 2026-11-29, torchfits fix/assessment-wave @ aedfba2.",
   "cli_compress_rice": {
-    "cause": "Python CLI floor: interpreter start (~12 ms) + `torchfits.cli.main` imports with every subcommand module (~80 ms) + numpy and the torchfits I/O layer (~45 ms) = ~0.13 s per process before any work; no torch import since the torch-free CLI paths (torchfits 1.4.0); the RICE encode itself is ~10 ms. fpack is a C binary (~16 ms total)",
-    "accepted": "yes for 1.4.0: a Python process cannot start in a C binary's 15 ms; per-file cost amortises with `torchfits compress -J` over many files or `torchfits.write(compress=...)` in process. lazy subcommand imports (~-50 ms) are planned before the final 1.4.0"
+    "cause": "Python CLI floor (torchfits 1.4.0rc3, python -X importtime): interpreter start (~10 ms) + imports (~80 ms: numpy ~32 ms, torchfits.cli.common ~14 ms, the torchfits I/O layer and _C ~15 ms; subcommand modules load lazily and torch is never imported) = ~0.1 s per process before any work; the RICE encode itself is ~10 ms. fpack is a C binary (~16 ms total)",
+    "accepted": "yes for 1.4.0: a Python process cannot start in a C binary's 15 ms; per-file cost amortises with `torchfits compress -J` over many files or `torchfits.write(compress=...)` in process"
   },
   "cli_decompress_rice": {
-    "cause": "Python CLI floor: interpreter start (~12 ms) + `torchfits.cli.main` imports with every subcommand module (~80 ms) + numpy and the torchfits I/O layer (~45 ms) = ~0.13 s per process before any work; no torch import since the torch-free CLI paths (torchfits 1.4.0); funpack is a C binary (~17 ms)",
+    "cause": "Python CLI floor (torchfits 1.4.0rc3, python -X importtime): interpreter start (~10 ms) + imports (~80 ms: numpy ~32 ms, torchfits.cli.common ~14 ms, the torchfits I/O layer and _C ~15 ms; subcommand modules load lazily and torch is never imported) = ~0.1 s per process before any work; funpack is a C binary (~17 ms)",
     "accepted": "yes for 1.4.0: same as cli_compress_rice"
   },
   "cli_cutout_large": {
-    "cause": "Python CLI floor: interpreter start (~12 ms) + `torchfits.cli.main` imports with every subcommand module (~80 ms) + numpy and the torchfits I/O layer (~45 ms) = ~0.13 s per process before any work; no torch import since the torch-free CLI paths (torchfits 1.4.0); imcopy reads the 256x256 section in ~7 ms",
+    "cause": "Python CLI floor (torchfits 1.4.0rc3, python -X importtime): interpreter start (~10 ms) + imports (~80 ms: numpy ~32 ms, torchfits.cli.common ~14 ms, the torchfits I/O layer and _C ~15 ms; subcommand modules load lazily and torch is never imported) = ~0.1 s per process before any work; imcopy reads the 256x256 section in ~7 ms",
     "accepted": "yes for 1.4.0: same as cli_compress_rice (in process, torchfits.read_subset beats CFITSIO direct: cutout_large_64)"
   },
   "cli_verify_mef": {
