@@ -172,6 +172,29 @@ def _fx_table(nrows: int, salt: int) -> Callable[[Path], None]:
     return make
 
 
+def _fx_table_narrow(nrows: int, salt: int) -> Callable[[Path], None]:
+    """A narrow catalog (4 columns, 13-byte rows, a logical column): the
+    shape where per-call and per-column costs show, not bandwidth."""
+
+    def make(path: Path) -> None:
+        from astropy.io import fits
+
+        rng = _rng(salt)
+        cols = [
+            fits.Column(name="ID", format="J", array=np.arange(nrows, dtype=np.int32)),
+            fits.Column(
+                name="FLUX", format="E", array=rng.normal(size=nrows).astype("f4")
+            ),
+            fits.Column(name="ERR", format="E", array=rng.random(nrows).astype("f4")),
+            fits.Column(name="FLAG", format="L", array=rng.random(nrows) > 0.5),
+        ]
+        fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU.from_columns(cols)]).writeto(
+            path, overwrite=True
+        )
+
+    return make
+
+
 def _fx_header(path: Path) -> None:
     from astropy.io import fits
 
@@ -205,6 +228,7 @@ FIXTURES: dict[str, Callable[[Path], None]] = {
     "comp_hcompress_i16": _fx_compressed("HCOMPRESS_1", (512, 512), "int16", 12),
     "table_1k": _fx_table(1_000, 20),
     "table_200k": _fx_table(200_000, 21),
+    "table_narrow_100k": _fx_table_narrow(100_000, 22),
     "header_300": _fx_header,
     "stamps_64": _fx_stamps,
 }
@@ -886,6 +910,15 @@ CASES: list[Case] = [
         _table("table_200k"),
         G,
         "200k rows x 8 cols",
+    ),
+    Case(
+        "table_narrow_read",
+        "table",
+        "read_full",
+        "table_narrow_100k",
+        _table("table_narrow_100k"),
+        S,
+        "100k rows x 4 narrow cols",
     ),
     Case(
         "table_large_projection",
