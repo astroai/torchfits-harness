@@ -1,0 +1,92 @@
+"""Decompose a filtered table read for one torchfits install (a CANFAR probe).
+
+Times, on the scorecard's ``table_200k`` fixture: ``where MAG > 25`` with
+``mmap=True`` and ``mmap=False``, and the plain one-column read it filters,
+with the minor page faults each call takes (``getrusage``). Run it under two
+installs in one session to see which part of a filtered read differs between
+them on a given host:
+
+    python scripts/probe_where.py --fixtures DIR [--repeat N] [--out FILE]
+
+Prints and appends JSON lines: torchfits version, pool setting, operation,
+median ms, minor faults per call.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import resource
+import statistics
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from benchmarks.ab_cases import FIXTURES, fixture_path  # noqa: E402
+
+
+def _timed(fn, n: int) -> tuple[float, float]:
+    for _ in range(10):
+        fn()
+    times = []
+    f0 = resource.getrusage(resource.RUSAGE_SELF).ru_minflt
+    for _ in range(n):
+        a = time.perf_counter()
+        fn()
+        times.append(time.perf_counter() - a)
+    faults = resource.getrusage(resource.RUSAGE_SELF).ru_minflt - f0
+    return statistics.median(times) * 1e3, faults / n
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--fixtures", type=Path, required=True)
+    ap.add_argument("--repeat", type=int, default=300)
+    ap.add_argument("--out", type=Path, default=None)
+    args = ap.parse_args()
+
+    import torchfits
+
+    args.fixtures.mkdir(parents=True, exist_ok=True)
+    path = fixture_path(args.fixtures, "table_200k")
+    if not path.exists():
+        FIXTURES["table_200k"](path)
+    p = str(path)
+    ops = {
+        "where_mmap": lambda: torchfits.table.read_torch(
+            p, hdu=1, columns=["MAG"], where="MAG > 25.0", cache_capacity=0, mmap=True
+        ),
+        "where_nommap": lambda: torchfits.table.read_torch(
+            p, hdu=1, columns=["MAG"], where="MAG > 25.0", cache_capacity=0, mmap=False
+        ),
+        "column_read": lambda: torchfits.read(
+            p, hdu=1, mode="table", columns=["MAG"], use_cache=False, cache_capacity=0
+        ),
+    }
+    for op, fn in ops.items():
+        try:
+            ms, faults = _timed(fn, args.repeat)
+        except Exception as exc:  # an install without the keyword
+            ms, faults = float("nan"), float("nan")
+            print(f"{op}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        line = json.dumps(
+            {
+                "torchfits": torchfits.__version__,
+                "pool": os.environ.get("TORCHFITS_NUM_THREADS", "unset"),
+                "op": op,
+                "ms": round(ms, 4),
+                "minflt_per_call": round(faults, 1),
+            }
+        )
+        print(line, flush=True)
+        if args.out:
+            with args.out.open("a") as fh:
+                fh.write(line + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

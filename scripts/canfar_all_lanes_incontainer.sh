@@ -455,6 +455,29 @@ lane_thread_sweep() {
   return "$rc"
 }
 
+# Decompose a filtered table read (scripts/probe_where.py) under the subject
+# and under the scorecard's release, for each TORCHFITS_SWEEP_THREADS value,
+# TORCHFITS_SWEEP_REPEATS times: where the two differ on this host.
+lane_probe_where() {
+  local n r rc=0 out="${RUN_DIR}/probe-where" release="${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}"
+  mkdir -p "$out"
+  local venv="${out}/release-venv"
+  "$ENV_PY" -m venv --system-site-packages "$venv" || return 1
+  "${venv}/bin/python" -m pip install --quiet --no-deps "$release" || return 1
+  for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-1}; r++)); do
+    local values="${TORCHFITS_SWEEP_THREADS:-1,0}"
+    for n in ${values//,/ }; do
+      for py in "$ENV_PY" "${venv}/bin/python"; do
+        local setting=(env -u TORCHFITS_NUM_THREADS)
+        [[ "$n" == 0 ]] || setting=(env "TORCHFITS_NUM_THREADS=${n}")
+        "${setting[@]}" "$py" scripts/probe_where.py --fixtures "${out}/fixtures" \
+          --out "${out}/probe.jsonl" || rc=1
+      done
+    done
+  done
+  return "$rc"
+}
+
 lane_scorecard() {
   if [[ ! -f "$SESSION_FLOOR" ]]; then
     echo "FAIL: no session noise floor at ${SESSION_FLOOR}; run the noise-floor lane first"
