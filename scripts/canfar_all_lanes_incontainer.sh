@@ -37,11 +37,18 @@ DATA_ROOT="${TORCHFITS_DATA_ROOT:-${SCRATCH}/torchfits-data}"
 RUN_DIR="${TORCHFITS_RUN_ROOT:-${SCRATCH}/torchfits-harness}/${TORCHFITS_HARNESS_RUN_ID}"
 LOG_DIR="${RUN_DIR}/logs"
 mkdir -p "$RUN_DIR" "$LOG_DIR" "$DATA_ROOT"
-# /scratch dies with the session: publish the run to VOSpace after every lane
-# with the session's certificate; the launcher fetches it from there.
+# /scratch dies with the session: after every lane, copy the run to
+# /arc/home/<vos path> and publish it to VOSpace with the session's
+# certificate. The launcher fetches from VOSpace, else from /arc (vault and
+# /arc are separate services; either can be down).
 VOS_DEST="${TORCHFITS_VOS_DEST:-}"
+ARC_DEST="${VOS_DEST:+/arc/home/${VOS_DEST#vos:}}"
 persist() {
   [[ -n "$VOS_DEST" ]] || return 0
+  if [[ -d /arc/home ]]; then
+    mkdir -p "$ARC_DEST" && cp -a "$RUN_DIR/." "$ARC_DEST/" \
+      || echo "WARN: could not archive ${RUN_DIR} to ${ARC_DEST}"
+  fi
   bash scripts/publish_canfar_bench_vos.sh "$RUN_DIR" "$VOS_DEST" > "${RUN_DIR}.publish.log" 2>&1 || {
     echo "WARN: could not publish ${RUN_DIR} to ${VOS_DEST}"
     tail -5 "${RUN_DIR}.publish.log"
@@ -477,9 +484,17 @@ lane_remote() {
   pixi install -e remote || return 1
   # vcp/vos are PyPI-only; into the remote env, never into $HOME.
   pixi run -e remote pip install --quiet vos || return 1
-  TFH_UPLOAD_VOS="$vos" TFH_UPLOAD_FS="$fs" \
+  TFH_UPLOAD_FS="$fs" \
     pixi run -e remote bash scripts/remote_lane_upload.sh "$tier" || return 1
-  TFH_TIER="$tier" TFH_RUN_ID="$run_id" TFH_REMOTE_VOS="${vos}/${tier}" \
+  # VOSpace is a separate service: when the upload fails, run without the
+  # vos_* arms (they report SKIPPED) rather than lose the /arc and S3 arms.
+  local vos_tier="${vos}/${tier}"
+  if ! TFH_UPLOAD_VOS="$vos" \
+      pixi run -e remote bash scripts/remote_lane_upload.sh "$tier"; then
+    echo "WARN: VOSpace upload to ${vos} failed; vos_* arms skipped" >&2
+    vos_tier=""
+  fi
+  TFH_TIER="$tier" TFH_RUN_ID="$run_id" TFH_REMOTE_VOS="$vos_tier" \
     TFH_FS_SOURCE="${fs}/${tier}" bash scripts/canfar_remote_lane.sh || return 1
   cp -a "benchmarks_results/${run_id}" "${RUN_DIR}/remote"
 }
