@@ -29,6 +29,7 @@
 #   TORCHFITS_SWEEP_FILTER   thread-sweep: case_id regex                  [table_large_where|cutout_rice_100]
 #   TORCHFITS_SWEEP_VAR      thread-sweep: the variable swept    [TORCHFITS_NUM_THREADS]
 #   TORCHFITS_SWEEP_THREADS  thread-sweep: its values (0: unset)  [1,2,4,8,0]
+#   TORCHFITS_SWEEP_REPEATS  thread-sweep: passes over the values  [1]
 set -uo pipefail
 
 : "${TORCHFITS_HARNESS_RUN_ID:=lanes_$(date -u +%Y%m%d_%H%M%S)}"
@@ -430,17 +431,26 @@ lane_noise_floor() {
 # container or batch job) this separates a thread-count or wait-policy effect
 # from a code one; one session, because CANFAR sessions differ by 15-30 %
 # between each other.
+# Each step also logs the cgroup's cpu.stat before and after (throttled
+# periods and time: a pool that burns the session's CPU quota shows there),
+# and TORCHFITS_SWEEP_REPEATS repeats the whole sweep (the host drifts).
 lane_thread_sweep() {
-  local n rc=0 var="${TORCHFITS_SWEEP_VAR:-TORCHFITS_NUM_THREADS}"
+  local n r rc=0 var="${TORCHFITS_SWEEP_VAR:-TORCHFITS_NUM_THREADS}"
   local values="${TORCHFITS_SWEEP_THREADS:-1,2,4,8,0}"
-  for n in ${values//,/ }; do
-    local setting=(env -u "$var")
-    [[ "$n" == 0 ]] || setting=(env "${var}=${n}")
-    "${setting[@]}" "$ENV_PY" benchmarks/bench_ab.py \
-      --filter "${TORCHFITS_SWEEP_FILTER:-table_large_where|cutout_rice_100}" \
-      --subject candidate=installed \
-      --subject "release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}" \
-      --run-id "${var}_${n}" --output-dir "${RUN_DIR}/thread-sweep" || rc=1
+  local out="${RUN_DIR}/thread-sweep"
+  mkdir -p "$out"
+  for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-1}; r++)); do
+    for n in ${values//,/ }; do
+      local setting=(env -u "$var")
+      [[ "$n" == 0 ]] || setting=(env "${var}=${n}")
+      echo "${var}=${n} repeat=${r} before $(tr '\n' ' ' < /sys/fs/cgroup/cpu.stat 2>/dev/null)" >> "${out}/cpu_stat.log"
+      "${setting[@]}" "$ENV_PY" benchmarks/bench_ab.py \
+        --filter "${TORCHFITS_SWEEP_FILTER:-table_large_where|cutout_rice_100}" \
+        --subject candidate=installed \
+        --subject "release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}" \
+        --run-id "${var}_${n}_r${r}" --output-dir "$out" || rc=1
+      echo "${var}=${n} repeat=${r} after $(tr '\n' ' ' < /sys/fs/cgroup/cpu.stat 2>/dev/null)" >> "${out}/cpu_stat.log"
+    done
   done
   return "$rc"
 }
