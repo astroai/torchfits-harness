@@ -503,8 +503,10 @@ lane_cfitsio_direct() {
 # The remote lane against the endpoints a session reaches with its own
 # certificate: VOSpace and /arc -> /scratch staging. It uploads the tier to
 # both first (idempotent), then times torchfits against vcp/vos and cp/rsync.
-# Object storage joins when TFH_REMOTE_S3_BUCKET and keys are in the session
-# environment. Not in "all": it writes to VOSpace and a shared /arc project.
+# Its S3 arm reads public open data anonymously (STScI on AWS, the pub_*
+# cases, on by default here: TFH_REMOTE_PUBLIC=0 turns them off); a private
+# bucket joins only if TFH_REMOTE_S3_BUCKET and its keys are in the session.
+# Not in "all": it writes to VOSpace and a shared /arc project.
 #   TFH_TIER          ci | full                                  [ci]
 #   TFH_REMOTE_FS     shared copy of the tier   [/arc/projects/astroai/tfh-bench]
 #   TFH_REMOTE_VOS_BASE  VOSpace copy          [vos:<user of TORCHFITS_VOS_DEST>/tfh-bench]
@@ -527,7 +529,8 @@ lane_remote() {
     echo "WARN: VOSpace upload to ${vos} failed; vos_* arms skipped" >&2
     vos_tier=""
   fi
-  TFH_TIER="$tier" TFH_RUN_ID="$run_id" TFH_REMOTE_VOS="$vos_tier" \
+  TFH_REMOTE_PUBLIC="${TFH_REMOTE_PUBLIC:-1}" \
+    TFH_TIER="$tier" TFH_RUN_ID="$run_id" TFH_REMOTE_VOS="$vos_tier" \
     TFH_FS_SOURCE="${fs}/${tier}" bash scripts/canfar_remote_lane.sh || return 1
   cp -a "benchmarks_results/${run_id}" "${RUN_DIR}/remote"
 }
