@@ -30,6 +30,7 @@
 #   TORCHFITS_SWEEP_VAR      thread-sweep: the variable swept    [TORCHFITS_NUM_THREADS]
 #   TORCHFITS_SWEEP_THREADS  thread-sweep: its values (0: unset)  [1,2,4,8,0]
 #   TORCHFITS_SWEEP_REPEATS  thread-sweep: passes over the values  [1]
+#   TORCHFITS_SWEEP_BUDGET   thread-sweep: seconds per case and value [6]
 #   TORCHFITS_EXTRA_SUBJECTS thread-sweep, probe-where: more NAME:SPEC subjects, comma-separated  [unset]
 set -uo pipefail
 
@@ -447,7 +448,8 @@ lane_thread_sweep() {
       local setting=(env -u "$var")
       [[ "$n" == 0 ]] || setting=(env "${var}=${n}")
       echo "${var}=${n} repeat=${r} before $(tr '\n' ' ' < /sys/fs/cgroup/cpu.stat 2>/dev/null)" >> "${out}/cpu_stat.log"
-      "${setting[@]}" "$ENV_PY" benchmarks/bench_ab.py \
+      "${setting[@]}" "$ENV_PY" benchmarks/bench_ab.py --suite standard \
+        --case-budget "${TORCHFITS_SWEEP_BUDGET:-6}" \
         --filter "${TORCHFITS_SWEEP_FILTER:-table_large_where|cutout_rice_100}" \
         --subject candidate=installed \
         --subject "release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}" \
