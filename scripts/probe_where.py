@@ -2,9 +2,12 @@
 
 Times, on the scorecard's ``table_200k`` fixture: ``where MAG > 25`` with
 ``mmap=True`` and ``mmap=False``, and the plain one-column read it filters,
-with the minor page faults each call takes (``getrusage``). Run it under two
-installs in one session to see which part of a filtered read differs between
-them on a given host:
+with the minor page faults each call takes (``getrusage``). The mmap read is
+also timed as bench_ab's workers time it (``_ab``: batches of 7 calls after a
+``gc.collect()``), in batches after a 10 ms idle gap (``_gap``), and plain
+and A/B-style again once the A/B case registry is imported (``_reg``), to
+tell the host from the harness's timing pattern. Run it under two installs in one session to see which part of a
+filtered read differs between them on a given host:
 
     python scripts/probe_where.py --fixtures DIR [--repeat N] [--out FILE] [--label NAME]
 
@@ -41,6 +44,34 @@ def _timed(fn, n: int) -> tuple[float, float]:
     return statistics.median(times) * 1e3, faults / n
 
 
+def _timed_ab(fn, n: int, batch: int = 7, gap_s: float = 0.0) -> tuple[float, float]:
+    """bench_ab's pattern: gc.collect(), gc off, a short batch, repeat.
+
+    With ``gap_s`` the batches are separated by an idle sleep instead of the
+    collection: the pool's threads go idle without the GC's memory traffic.
+    """
+    import gc
+
+    fn()
+    times = []
+    f0 = resource.getrusage(resource.RUSAGE_SELF).ru_minflt
+    while len(times) < n:
+        if gap_s:
+            time.sleep(gap_s)
+        else:
+            gc.collect()
+        gc.disable()
+        try:
+            for _ in range(batch):
+                a = time.perf_counter()
+                fn()
+                times.append(time.perf_counter() - a)
+        finally:
+            gc.enable()
+    faults = resource.getrusage(resource.RUSAGE_SELF).ru_minflt - f0
+    return statistics.median(times) * 1e3, faults / len(times)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--fixtures", type=Path, required=True)
@@ -67,9 +98,9 @@ def main() -> int:
             p, hdu=1, mode="table", columns=["MAG"], use_cache=False, cache_capacity=0
         ),
     }
-    for op, fn in ops.items():
+    def emit(op: str, timer, fn) -> None:
         try:
-            ms, faults = _timed(fn, args.repeat)
+            ms, faults = timer(fn, args.repeat)
         except Exception as exc:  # an install without the keyword
             ms, faults = float("nan"), float("nan")
             print(f"{op}: {type(exc).__name__}: {exc}", file=sys.stderr)
@@ -87,6 +118,17 @@ def main() -> int:
         if args.out:
             with args.out.open("a") as fh:
                 fh.write(line + "\n")
+
+    for op, fn in ops.items():
+        emit(op, _timed, fn)
+    emit("where_mmap_ab", _timed_ab, ops["where_mmap"])
+    emit("where_mmap_gap", lambda fn, n: _timed_ab(fn, n, gap_s=0.01), ops["where_mmap"])
+    os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")  # as bench_ab's workers
+    from benchmarks.ab_cases import registry  # noqa: E402
+
+    registry()
+    emit("where_mmap_reg", _timed, ops["where_mmap"])
+    emit("where_mmap_reg_ab", _timed_ab, ops["where_mmap"])
     return 0
 
 
