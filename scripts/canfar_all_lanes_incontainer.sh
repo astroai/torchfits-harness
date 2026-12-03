@@ -460,6 +460,30 @@ lane_cfitsio_direct() {
   "$ENV_PY" benchmarks/run_cfitsio_direct_bench.py
 }
 
+# The remote lane against the endpoints a session reaches with its own
+# certificate: VOSpace and /arc -> /scratch staging. It uploads the tier to
+# both first (idempotent), then times torchfits against vcp/vos and cp/rsync.
+# Object storage joins when TFH_REMOTE_S3_BUCKET and keys are in the session
+# environment. Not in "all": it writes to VOSpace and a shared /arc project.
+#   TFH_TIER          ci | full                                  [ci]
+#   TFH_REMOTE_FS     shared copy of the tier   [/arc/projects/astroai/tfh-bench]
+#   TFH_REMOTE_VOS_BASE  VOSpace copy          [vos:<user of TORCHFITS_VOS_DEST>/tfh-bench]
+lane_remote() {
+  local tier="${TFH_TIER:-ci}"
+  local fs="${TFH_REMOTE_FS:-/arc/projects/astroai/tfh-bench}"
+  local vos_user="${TORCHFITS_VOS_DEST#vos:}"
+  local vos="${TFH_REMOTE_VOS_BASE:-vos:${vos_user%%/*}/tfh-bench}"
+  local run_id="remote_canfar_${tier}_${TORCHFITS_HARNESS_RUN_ID}"
+  pixi install -e remote || return 1
+  # vcp/vos are PyPI-only; into the remote env, never into $HOME.
+  pixi run -e remote pip install --quiet vos || return 1
+  TFH_UPLOAD_VOS="$vos" TFH_UPLOAD_FS="$fs" \
+    pixi run -e remote bash scripts/remote_lane_upload.sh "$tier" || return 1
+  TFH_TIER="$tier" TFH_RUN_ID="$run_id" TFH_REMOTE_VOS="${vos}/${tier}" \
+    TFH_FS_SOURCE="${fs}/${tier}" bash scripts/canfar_remote_lane.sh || return 1
+  cp -a "benchmarks_results/${run_id}" "${RUN_DIR}/remote"
+}
+
 LANES="${TORCHFITS_LANES:-all}"
 if [[ "$LANES" == "all" ]]; then
   LANES="corpus replay contract surface coverage perf examples real-data bench-cpu bench-ml bench-megacam cfitsio-direct"
