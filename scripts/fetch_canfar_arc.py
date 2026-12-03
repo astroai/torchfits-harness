@@ -6,7 +6,8 @@ which the arc service serves at ws-uv.canfar.net/arc.
 
     python scripts/fetch_canfar_arc.py home/<user>/<dir>/<run-id> benchmarks_results/<run-id>
 
-Skips ``_raw`` (kept fixtures) and ``_subjects`` (the releases' virtualenvs),
+Skips ``_raw`` and ``fixtures`` (kept inputs), ``_subjects``,
+``release-venv`` and ``venv-*`` (the subjects' virtualenvs), ``_wheels``,
 and links (a venv's ``bin/python``: the files endpoint answers 400). Exits 1
 if nothing was fetched.
 """
@@ -29,7 +30,7 @@ NS = {
     "xsi": "http://www.w3.org/2001/XMLSchema-instance",
 }
 TYPE = f"{{{NS['xsi']}}}type"
-SKIP = {"_raw", "_subjects"}
+SKIP = {"_raw", "_subjects", "_wheels", "release-venv", "fixtures"}
 
 
 def _context() -> ssl.SSLContext:
@@ -67,7 +68,7 @@ def _download(ctx: ssl.SSLContext, path: str, dest: Path) -> None:
 def fetch(ctx: ssl.SSLContext, path: str, dest: Path) -> int:
     copied = 0
     for name, kind in _children(ctx, path):
-        if name in SKIP:
+        if name in SKIP or name.startswith("venv-"):
             continue
         if kind == "vos:ContainerNode":
             copied += fetch(ctx, f"{path}/{name}", dest / name)

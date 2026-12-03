@@ -30,6 +30,7 @@
 #   TORCHFITS_SWEEP_VAR      thread-sweep: the variable swept    [TORCHFITS_NUM_THREADS]
 #   TORCHFITS_SWEEP_THREADS  thread-sweep: its values (0: unset)  [1,2,4,8,0]
 #   TORCHFITS_SWEEP_REPEATS  thread-sweep: passes over the values  [1]
+#   TORCHFITS_EXTRA_SUBJECTS thread-sweep, probe-where: more NAME=SPEC subjects, comma-separated  [unset]
 set -uo pipefail
 
 : "${TORCHFITS_HARNESS_RUN_ID:=lanes_$(date -u +%Y%m%d_%H%M%S)}"
@@ -437,8 +438,10 @@ lane_noise_floor() {
 lane_thread_sweep() {
   local n r rc=0 var="${TORCHFITS_SWEEP_VAR:-TORCHFITS_NUM_THREADS}"
   local values="${TORCHFITS_SWEEP_THREADS:-1,2,4,8,0}"
-  local out="${RUN_DIR}/thread-sweep"
+  local out="${RUN_DIR}/thread-sweep" spec extra=()
   mkdir -p "$out"
+  resolve_extra_subjects || return 1
+  for spec in ${EXTRA_SUBJECTS[@]+"${EXTRA_SUBJECTS[@]}"}; do extra+=(--subject "$spec"); done
   for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-1}; r++)); do
     for n in ${values//,/ }; do
       local setting=(env -u "$var")
@@ -448,6 +451,7 @@ lane_thread_sweep() {
         --filter "${TORCHFITS_SWEEP_FILTER:-table_large_where|cutout_rice_100}" \
         --subject candidate=installed \
         --subject "release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}" \
+        ${extra[@]+"${extra[@]}"} \
         --run-id "${var}_${n}_r${r}" --output-dir "$out" || rc=1
       echo "${var}=${n} repeat=${r} after $(tr '\n' ' ' < /sys/fs/cgroup/cpu.stat 2>/dev/null)" >> "${out}/cpu_stat.log"
     done
@@ -455,23 +459,63 @@ lane_thread_sweep() {
   return "$rc"
 }
 
-# Decompose a filtered table read (scripts/probe_where.py) under the subject
-# and under the scorecard's release, for each TORCHFITS_SWEEP_THREADS value,
-# TORCHFITS_SWEEP_REPEATS times: where the two differ on this host.
+# TORCHFITS_EXTRA_SUBJECTS: more NAME=SPEC subjects (comma-separated; a
+# wheel URL or git+URL@REF, a branch or tag such as a fork's) for the
+# thread-sweep and probe-where lanes, timed alongside the installed subject
+# and the release. A git+ subject is built into a wheel once per lane (zlib
+# headers exported in the lane's own shell), so every step times one build.
+EXTRA_SUBJECTS=()
+resolve_extra_subjects() {
+  local spec name wheels
+  [[ ${#EXTRA_SUBJECTS[@]} -eq 0 ]] || return 0
+  for spec in ${TORCHFITS_EXTRA_SUBJECTS//,/ }; do
+    name="${spec%%=*}"
+    if [[ "${spec#*=}" == git+*@* ]]; then
+      # git+URL@REF: a clean clone has no extern/cfitsio, so vendor it as
+      # the lane's own checkout does, then build the wheel.
+      local url="${spec#*=git+}" src="${RUN_DIR}/_wheels/${name}-src"
+      ensure_cfitsio_build_deps || return 1
+      wheels="${RUN_DIR}/_wheels/${name}"
+      mkdir -p "$wheels"
+      {
+        git clone --depth 1 --branch "${url##*@}" "${url%@*}" "$src" \
+          && (cd "$src" && bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt) \
+          && "$ENV_PY" -m pip wheel --no-deps -w "$wheels" "$src"
+      } > "${LOG_DIR}/build-${name}.log" 2>&1 || { tail -20 "${LOG_DIR}/build-${name}.log"; return 1; }
+      spec="${name}=$(ls "$wheels"/torchfits-*.whl | head -1)"
+    fi
+    EXTRA_SUBJECTS+=("$spec")
+  done
+}
+
+# Decompose a filtered table read (scripts/probe_where.py) under the subject,
+# the scorecard's release and TORCHFITS_EXTRA_SUBJECTS, for each
+# TORCHFITS_SWEEP_THREADS value, TORCHFITS_SWEEP_REPEATS times: where they
+# differ on this host. Records the host's CPU model in cpu.txt.
 lane_probe_where() {
-  local n r rc=0 out="${RUN_DIR}/probe-where" release="${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}"
+  local n r py spec rc=0 out="${RUN_DIR}/probe-where"
+  local specs=("release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}")
+  local pythons=("$ENV_PY") labels=(candidate)
   mkdir -p "$out"
-  local venv="${out}/release-venv"
-  "$ENV_PY" -m venv --system-site-packages "$venv" || return 1
-  "${venv}/bin/python" -m pip install --quiet --no-deps "$release" || return 1
+  grep -m1 "model name" /proc/cpuinfo > "${out}/cpu.txt" 2>/dev/null || true
+  resolve_extra_subjects || return 1
+  for spec in ${EXTRA_SUBJECTS[@]+"${EXTRA_SUBJECTS[@]}"}; do specs+=("$spec"); done
+  for spec in "${specs[@]}"; do
+    local venv="${out}/venv-${spec%%=*}"
+    "$ENV_PY" -m venv --system-site-packages "$venv" || return 1
+    "${venv}/bin/python" -m pip install --quiet --no-deps "${spec#*=}" \
+      > "${LOG_DIR}/probe-subject-${spec%%=*}.log" 2>&1 || return 1
+    pythons+=("${venv}/bin/python")
+    labels+=("${spec%%=*}")
+  done
   for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-1}; r++)); do
     local values="${TORCHFITS_SWEEP_THREADS:-1,0}"
     for n in ${values//,/ }; do
-      for py in "$ENV_PY" "${venv}/bin/python"; do
+      for py in "${!pythons[@]}"; do
         local setting=(env -u TORCHFITS_NUM_THREADS)
         [[ "$n" == 0 ]] || setting=(env "TORCHFITS_NUM_THREADS=${n}")
-        "${setting[@]}" "$py" scripts/probe_where.py --fixtures "${out}/fixtures" \
-          --out "${out}/probe.jsonl" || rc=1
+        "${setting[@]}" "${pythons[$py]}" scripts/probe_where.py --fixtures "${out}/fixtures" \
+          --label "${labels[$py]}" --out "${out}/probe.jsonl" || rc=1
       done
     done
   done

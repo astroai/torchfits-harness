@@ -6,10 +6,10 @@ with the minor page faults each call takes (``getrusage``). Run it under two
 installs in one session to see which part of a filtered read differs between
 them on a given host:
 
-    python scripts/probe_where.py --fixtures DIR [--repeat N] [--out FILE]
+    python scripts/probe_where.py --fixtures DIR [--repeat N] [--out FILE] [--label NAME]
 
-Prints and appends JSON lines: torchfits version, pool setting, operation,
-median ms, minor faults per call.
+Prints and appends JSON lines: subject label, torchfits version, pool
+setting, operation, median ms, minor faults per call.
 """
 
 from __future__ import annotations
@@ -46,6 +46,7 @@ def main() -> int:
     ap.add_argument("--fixtures", type=Path, required=True)
     ap.add_argument("--repeat", type=int, default=300)
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--label", default=None, help="subject name (default: version)")
     args = ap.parse_args()
 
     import torchfits
@@ -74,6 +75,7 @@ def main() -> int:
             print(f"{op}: {type(exc).__name__}: {exc}", file=sys.stderr)
         line = json.dumps(
             {
+                "subject": args.label or torchfits.__version__,
                 "torchfits": torchfits.__version__,
                 "pool": os.environ.get("TORCHFITS_NUM_THREADS", "unset"),
                 "op": op,
