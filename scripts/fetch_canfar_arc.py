@@ -6,7 +6,9 @@ which the arc service serves at ws-uv.canfar.net/arc.
 
     python scripts/fetch_canfar_arc.py home/<user>/<dir>/<run-id> benchmarks_results/<run-id>
 
-Skips ``_raw`` (kept fixtures, not results). Exits 1 if nothing was fetched.
+Skips ``_raw`` (kept fixtures) and ``_subjects`` (the releases' virtualenvs),
+and links (a venv's ``bin/python``: the files endpoint answers 400). Exits 1
+if nothing was fetched.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ NS = {
     "xsi": "http://www.w3.org/2001/XMLSchema-instance",
 }
 TYPE = f"{{{NS['xsi']}}}type"
-SKIP = {"_raw"}
+SKIP = {"_raw", "_subjects"}
 
 
 def _context() -> ssl.SSLContext:
@@ -36,7 +38,7 @@ def _context() -> ssl.SSLContext:
     return ctx
 
 
-def _children(ctx: ssl.SSLContext, path: str) -> list[tuple[str, bool]]:
+def _children(ctx: ssl.SSLContext, path: str) -> list[tuple[str, str]]:
     url = f"{ARC}/nodes/{urllib.parse.quote(path)}?limit=100000"
     with urllib.request.urlopen(url, context=ctx, timeout=120) as resp:
         root = ET.fromstring(resp.read())
@@ -45,7 +47,7 @@ def _children(ctx: ssl.SSLContext, path: str) -> list[tuple[str, bool]]:
     out = []
     for node in root.findall("vos:nodes/vos:node", NS):
         name = node.get("uri", "").rstrip("/").rsplit("/", 1)[-1]
-        out.append((name, node.get(TYPE) == "vos:ContainerNode"))
+        out.append((name, node.get(TYPE, "")))
     return out
 
 
@@ -64,12 +66,12 @@ def _download(ctx: ssl.SSLContext, path: str, dest: Path) -> None:
 
 def fetch(ctx: ssl.SSLContext, path: str, dest: Path) -> int:
     copied = 0
-    for name, is_dir in _children(ctx, path):
+    for name, kind in _children(ctx, path):
         if name in SKIP:
             continue
-        if is_dir:
+        if kind == "vos:ContainerNode":
             copied += fetch(ctx, f"{path}/{name}", dest / name)
-        else:
+        elif kind == "vos:DataNode":
             _download(ctx, f"{path}/{name}", dest / name)
             copied += 1
     return copied
