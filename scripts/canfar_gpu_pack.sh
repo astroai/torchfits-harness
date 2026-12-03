@@ -14,7 +14,8 @@
 #      has finished: two workloads on one slice, or a download writing to the
 #      same disk, would corrupt each other's timings. Most important first, so
 #      a session cut short still leaves the evidence that matters.
-# Every step's output is copied to ARC_DEST as soon as the step ends, and the
+# Every step's output is copied to ARC_DEST (or, without one, published to
+# TORCHFITS_VOS_DEST) as soon as the step ends, and the
 # GPU is sampled every 10 s (gpu_samples.csv) for the utilisation timeline.
 #
 # Usage: canfar_gpu_pack.sh OUT_DIR [ARC_DEST]
@@ -41,8 +42,13 @@ ENV_PY="$(pixi run --as-is python -c 'import sys; print(sys.executable)' | tail 
 py() { "$ENV_PY" "$@"; }
 
 persist() {
-  [[ -n "$ARC" ]] || return 0
-  mkdir -p "$ARC" && cp -a "${OUT}/." "${ARC}/"
+  if [[ -n "$ARC" ]]; then
+    mkdir -p "$ARC" && cp -a "${OUT}/." "${ARC}/"
+  elif [[ -n "${TORCHFITS_VOS_DEST:-}" ]]; then
+    # Headless sessions may have no /arc home: VOSpace, with the session cert.
+    bash "${REPO_ROOT}/scripts/publish_canfar_bench_vos.sh" "$OUT" "$TORCHFITS_VOS_DEST" \
+      > "${OUT}.publish.log" 2>&1 || echo "WARN: could not publish ${OUT} to ${TORCHFITS_VOS_DEST}"
+  fi
 }
 
 fail=0
