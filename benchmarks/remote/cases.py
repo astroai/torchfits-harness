@@ -607,15 +607,20 @@ def _image_cold(
             src = Source(kind)
             tools.require(_raw_arm(src))
             e = entry(name)
-            if src.kind == "http":
-                fs, path = _http_fs(), src.url(e["path"])
-            else:
-                fs, path = _s3fs(src), src.key(e["path"])
-            # Keywords: s3fs takes version_id before start/end, so positional
-            # (0, 2880) read from byte 2880 to the end of the file.
-            return Call(
-                lambda: fs.cat_file(path, start=0, end=2880), src, payload_bytes=2880
-            )
+            http = src.kind == "http"
+            path = src.url(e["path"]) if http else src.key(e["path"])
+
+            def call() -> Any:
+                # A new client per call, as every other cold arm: one built
+                # here once kept its connection warm across rounds, so the
+                # cold header compared a warm s3fs request with a cold
+                # torchfits one (3x on public S3).
+                fs = _http_fs() if http else _s3fs(src)
+                # Keywords: s3fs takes version_id before start/end, so
+                # positional (0, 2880) read from byte 2880 to the end.
+                return fs.cat_file(path, start=0, end=2880)
+
+            return Call(call, src, payload_bytes=2880)
 
         impls[_raw_arm_name(kind)] = raw
     impls["fitsio_staged"] = staged
