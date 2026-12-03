@@ -39,7 +39,7 @@ fetches it into `benchmarks_results/<run id>-<tag>/`.
 | `bench-ml` | DataLoader throughput |
 | `bench-megacam` | cutouts, median stack, HTTP stream, science pipeline (bounded; `TORCHFITS_MEGACAM_FILES/HDUS`) |
 | `cfitsio-direct` | pure-C CFITSIO microbench built against the vendored tree |
-| `thread-sweep` | subject vs release on the cases in `TORCHFITS_SWEEP_FILTER` for each `TORCHFITS_SWEEP_THREADS` value of `TORCHFITS_SWEEP_VAR` (default the pool size), one session, with any `TORCHFITS_EXTRA_SUBJECTS` (`NAME=SPEC`, comma-separated; `git+URL@REF` is cloned, vendored and built once) interleaved (not in `all`) |
+| `thread-sweep` | subject vs release on the cases in `TORCHFITS_SWEEP_FILTER` for each `TORCHFITS_SWEEP_THREADS` value of `TORCHFITS_SWEEP_VAR` (default the pool size), one session, with any `TORCHFITS_EXTRA_SUBJECTS` (`NAME:SPEC`, comma-separated; `git+URL@REF` is cloned, vendored and built once) interleaved (not in `all`) |
 | `probe-where` | `scripts/probe_where.py` under the subject, the release and `TORCHFITS_EXTRA_SUBJECTS`: a `where` read with and without mmap and the column read it filters, per `TORCHFITS_SWEEP_THREADS` value; records the CPU model (not in `all`) |
 | `remote` | uploads the remote tier to VOSpace and `/arc/projects/astroai/tfh-bench`, then times torchfits against vcp/vos and cp/rsync staging into `/scratch` (`canfar_remote_lane.sh`); S3 through public STScI open data on AWS, read anonymously (`pub_*`, on by default; no keys); a private bucket only if `TFH_REMOTE_S3_BUCKET` and its keys are set (not in `all`) |
 | `bench-gpu` | GPU memory suite and the dark→blank denoiser (GPU session only) |
