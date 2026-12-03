@@ -26,6 +26,8 @@
 #   TORCHFITS_LANE_SECS    per-lane wall-clock cap                        [1800]
 #   TORCHFITS_GPU          set to 1 by the launcher for GPU lanes
 #   TORCHFITS_SCORECARD_RELEASE  release the scorecard compares with  [torchfits==1.3.3]
+#   TORCHFITS_SWEEP_FILTER   thread-sweep: case_id regex                  [table_large_where|cutout_rice_100]
+#   TORCHFITS_SWEEP_THREADS  thread-sweep: TORCHFITS_NUM_THREADS values   [1,2,4,8,0]
 set -uo pipefail
 
 : "${TORCHFITS_HARNESS_RUN_ID:=lanes_$(date -u +%Y%m%d_%H%M%S)}"
@@ -408,6 +410,31 @@ SESSION_FLOOR="${RUN_DIR}/gate-noise-floor-$(uname -s | tr '[:upper:]' '[:lower:
 lane_noise_floor() {
   "$ENV_PY" scripts/bench_noise_floor.py --subject installed --suite standard \
     --output-dir "${RUN_DIR}/noise-floor" -o "$SESSION_FLOOR"
+}
+
+# The subject against the scorecard's release, case by case, at several native
+# pool sizes in one session (0: the subject's own default). On a CPU-limited
+# host (a container or batch job) this separates a thread-count effect from a
+# code one; one session, because CANFAR sessions differ by 15-30 % between
+# each other.
+lane_thread_sweep() {
+  local n rc=0 counts="${TORCHFITS_SWEEP_THREADS:-1,2,4,8,0}"
+  for n in ${counts//,/ }; do
+    if [[ "$n" == 0 ]]; then
+      env -u TORCHFITS_NUM_THREADS "$ENV_PY" benchmarks/bench_ab.py \
+        --filter "${TORCHFITS_SWEEP_FILTER:-table_large_where|cutout_rice_100}" \
+        --subject candidate=installed \
+        --subject "release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}" \
+        --run-id "threads_default" --output-dir "${RUN_DIR}/thread-sweep" || rc=1
+    else
+      TORCHFITS_NUM_THREADS="$n" "$ENV_PY" benchmarks/bench_ab.py \
+        --filter "${TORCHFITS_SWEEP_FILTER:-table_large_where|cutout_rice_100}" \
+        --subject candidate=installed \
+        --subject "release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}" \
+        --run-id "threads_${n}" --output-dir "${RUN_DIR}/thread-sweep" || rc=1
+    fi
+  done
+  return "$rc"
 }
 
 lane_scorecard() {
