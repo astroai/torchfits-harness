@@ -16,9 +16,9 @@ on:
         options: [ubuntu-24.04-arm, ubuntu-latest]
         default: ubuntu-24.04-arm
       mode:
-        description: noise-floor (same build twice) or scorecard
+        description: noise-floor (same build twice), scorecard, or remote (local servers, wan, with faults)
         type: choice
-        options: [noise-floor, scorecard]
+        options: [noise-floor, scorecard, remote]
         default: scorecard
       subject:
         description: torchfits to measure (pip spec or wheel URL)
@@ -66,6 +66,21 @@ jobs:
           RUN_ID="scorecard_linux_$(uname -m)_$(date -u +%Y%m%d_%H%M%S)"
           pixi run scorecard --profile full --release "$RELEASE" --run-id "$RUN_ID"
           cat "benchmarks_results/$RUN_ID/scorecard.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the remote lane against the release
+        # Local HTTP and MinIO servers behind the wan profile; the candidate
+        # and the release interleave in one session, so their ratio does not
+        # depend on the runner. The remote env has its own subject.
+        if: inputs.mode == 'remote'
+        env:
+          SUBJECT: ${{ inputs.subject }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          RUN_ID="remote_ci_wan_linux_$(uname -m)_$(date -u +%Y%m%d_%H%M%S)"
+          pixi run -e remote subject "$SUBJECT"
+          pixi run bench-remote --faults --run-id "$RUN_ID" \
+            --subject "release=$RELEASE" --subject "candidate=$SUBJECT"
+          cat "benchmarks_results/$RUN_ID/remote.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload results
         if: always()
