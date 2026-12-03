@@ -21,7 +21,7 @@ on:
         options: [noise-floor, scorecard, remote]
         default: scorecard
       subject:
-        description: torchfits to measure (pip spec or wheel URL)
+        description: "torchfits to measure: pip spec, wheel URL, or gh-run:OWNER/REPO:RUN_ID (that build's validated wheel for this runner)"
         required: true
       release:
         description: Earlier release the scorecard compares with
@@ -29,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   scorecard:
@@ -42,9 +43,26 @@ jobs:
         with:
           frozen: true
 
-      - name: Install the subject
+      - name: Resolve the subject
+        # gh-run:OWNER/REPO:RUN_ID takes a torchfits build_wheels run's
+        # validated wheel for this runner: a pre-tag build has no public URL.
+        id: subject
         env:
           SUBJECT: ${{ inputs.subject }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$SUBJECT" == gh-run:* ]]; then
+            spec="${SUBJECT#gh-run:}"
+            dir="${RUNNER_TEMP}/subject-wheels"
+            gh run download "${spec##*:}" -R "${spec%:*}" -n validated-release-artifacts -D "$dir"
+            SUBJECT="$(ls "$dir"/torchfits-*manylinux*_"$(uname -m)".whl | head -1)"
+            test -f "$SUBJECT"
+          fi
+          echo "spec=$SUBJECT" >> "$GITHUB_OUTPUT"
+
+      - name: Install the subject
+        env:
+          SUBJECT: ${{ steps.subject.outputs.spec }}
         run: |
           pixi run subject "$SUBJECT"
           pixi run python -c "import torchfits_harness; print('subject:', torchfits_harness.subject())"
@@ -52,7 +70,7 @@ jobs:
       - name: Measure the noise floor
         if: inputs.mode == 'noise-floor'
         env:
-          SUBJECT: ${{ inputs.subject }}
+          SUBJECT: ${{ steps.subject.outputs.spec }}
         run: |
           FLOOR="benchmarks_results/gate-noise-floor-linux-$(uname -m).csv"
           pixi run bench-noise-floor --subject "$SUBJECT" --suite standard -o "$FLOOR"
@@ -73,7 +91,7 @@ jobs:
         # depend on the runner. The remote env has its own subject.
         if: inputs.mode == 'remote'
         env:
-          SUBJECT: ${{ inputs.subject }}
+          SUBJECT: ${{ steps.subject.outputs.spec }}
           RELEASE: ${{ inputs.release }}
         run: |
           RUN_ID="remote_ci_wan_linux_$(uname -m)_$(date -u +%Y%m%d_%H%M%S)"
