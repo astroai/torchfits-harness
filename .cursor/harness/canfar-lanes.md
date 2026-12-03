@@ -20,9 +20,10 @@ One session runs the lanes in order, each under its own watchdog; a red lane
 never stops the rest. Verdicts come from `[ OK ] lane=…` / `[FAIL] lane=…`
 lines collected into `benchmarks_results/canfar_<run id>/<tag>/canfar_logs.txt`.
 
-After every lane the session copies its run directory to
-`/arc/home/<user>/torchfits-harness-lanes/<run id>-<tag>/` (`/scratch` dies with
-the session); the launcher fetches it next to `canfar_logs.txt` with `vcp`.
+After every lane the session publishes its run directory to VOSpace
+(`vos:sfabbro/torchfits-harness-lanes/<run id>-<tag>/`, `TORCHFITS_VOS_BASE`)
+with its own certificate, because `/scratch` dies with the session; the launcher
+fetches it into `benchmarks_results/<run id>-<tag>/`.
 
 | Lane | What it proves |
 |---|---|

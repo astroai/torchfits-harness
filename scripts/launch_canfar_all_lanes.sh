@@ -3,9 +3,9 @@
 # gates and benchmarks, optionally one GPU session for the device lanes.
 #
 # Each session clones this repository into /scratch, runs
-# scripts/canfar_all_lanes_incontainer.sh, and copies its per-lane logs and
-# CSVs to /arc/home/<user>/torchfits-harness-lanes/<run id>-<tag>/; the
-# launcher fetches them into benchmarks_results/canfar_<run id>/.
+# scripts/canfar_all_lanes_incontainer.sh, and publishes its per-lane logs and
+# CSVs to VOSpace (TORCHFITS_VOS_BASE/<run id>-<tag>); the launcher fetches
+# them into benchmarks_results/<run id>-<tag>/.
 #
 # Usage:
 #   bash scripts/launch_canfar_all_lanes.sh                      # CPU lanes
@@ -23,7 +23,7 @@
 #   TORCHFITS_LANE_SECS      per-lane wall-clock cap               [1800]
 #   TORCHFITS_SCORECARD_RELEASE  release the scorecard compares with [torchfits==1.3.3]
 #   TORCHFITS_REF            torchfits checkout ref               [main]
-#   TORCHFITS_VOS_USER       CANFAR user whose /arc home holds the results [sfabbro]
+#   TORCHFITS_VOS_BASE       VOSpace folder for the results [vos:sfabbro/torchfits-harness-lanes]
 #   TORCHFITS_ALL_CPU/_MEMORY/_MAX_WAIT_SECS/_IMAGE
 set -euo pipefail
 
@@ -52,7 +52,7 @@ GPU_CPU="${TORCHFITS_ALL_GPU_CPU:-8}"
 GPU_MEMORY="${TORCHFITS_ALL_GPU_MEMORY:-48}"
 MAX_WAIT="${TORCHFITS_ALL_MAX_WAIT_SECS:-10800}"
 POLL="${TORCHFITS_ALL_POLL_SECS:-30}"
-VOS_USER="${TORCHFITS_VOS_USER:-sfabbro}"
+VOS_BASE="${TORCHFITS_VOS_BASE:-vos:sfabbro/torchfits-harness-lanes}"
 RUN_ID="${TORCHFITS_ALL_RUN_ID:-lanes_$(date -u +%Y%m%d_%H%M%S)}"
 
 if [[ -n "$COLLECT_DIR" ]]; then
@@ -101,6 +101,7 @@ launch_session() {
       --env "TORCHFITS_DATA_ROOT=${DATA_ROOT}" \
       --env "TORCHFITS_CORPUS_TIER=${TIER}" \
       --env "TORCHFITS_REF=${TORCHFITS_REF:-main}" \
+      --env "TORCHFITS_VOS_DEST=${VOS_BASE}/${RUN_ID}-${tag}" \
       ${extra_env} \
       -- bash -c "$tabs" > "${dir}/create.log" 2>&1; then
     echo "[FAIL] ${tag}: session create failed (see ${dir}/create.log)"
@@ -155,12 +156,12 @@ for dir in "$OUT"/*/; do
     sleep "$POLL"
   done
   canfar logs "$session_id" > "${dir}/canfar_logs.txt" 2>&1 || true
-  # The session copied its run directory to /arc (its /scratch is gone).
-  vos_run="vos:${VOS_USER}/torchfits-harness-lanes/${RUN_ID}-${tag}"
-  if command -v vcp >/dev/null && vcp -r "$vos_run" "${dir}/" > "${dir}/fetch.log" 2>&1; then
-    echo "   ${tag}: results in ${dir}$(basename "$vos_run")"
+  # The session published its run directory to VOSpace (its /scratch is gone).
+  if TORCHFITS_VOS_BASE="$VOS_BASE" bash scripts/fetch_canfar_bench_vos.sh "${RUN_ID}-${tag}" \
+      > "${dir}/fetch.log" 2>&1; then
+    echo "   ${tag}: results in benchmarks_results/${RUN_ID}-${tag}"
   else
-    echo "   ${tag}: results not fetched; vcp -r ${vos_run} ${dir}"
+    echo "   ${tag}: results not fetched (see ${dir}/fetch.log)"
   fi
   if grep -q '^RESULT: PASS' "${dir}/canfar_logs.txt"; then
     grep -E '^\[ (OK|FAIL) \]' "${dir}/canfar_logs.txt" || true

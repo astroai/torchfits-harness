@@ -34,16 +34,15 @@ DATA_ROOT="${TORCHFITS_DATA_ROOT:-${SCRATCH}/torchfits-data}"
 RUN_DIR="${TORCHFITS_RUN_ROOT:-${SCRATCH}/torchfits-harness}/${TORCHFITS_HARNESS_RUN_ID}"
 LOG_DIR="${RUN_DIR}/logs"
 mkdir -p "$RUN_DIR" "$LOG_DIR" "$DATA_ROOT"
-# /scratch dies with the session: copy the run to /arc after every lane, where
-# the launcher fetches it (vos:<user>/torchfits-harness-lanes/<run id>).
-ARC_DEST="${TORCHFITS_ARC_DEST:-}"
-if [[ -z "$ARC_DEST" && -n "${USER:-}" && -d "/arc/home/${USER}" ]]; then
-  ARC_DEST="/arc/home/${USER}/torchfits-harness-lanes/${TORCHFITS_HARNESS_RUN_ID}"
-fi
+# /scratch dies with the session: publish the run to VOSpace after every lane
+# with the session's certificate; the launcher fetches it from there.
+VOS_DEST="${TORCHFITS_VOS_DEST:-}"
 persist() {
-  [[ -n "$ARC_DEST" ]] || return 0
-  mkdir -p "$ARC_DEST" && cp -a "${RUN_DIR}/." "${ARC_DEST}/" \
-    || echo "WARN: could not copy ${RUN_DIR} to ${ARC_DEST}"
+  [[ -n "$VOS_DEST" ]] || return 0
+  bash scripts/publish_canfar_bench_vos.sh "$RUN_DIR" "$VOS_DEST" > "${RUN_DIR}.publish.log" 2>&1 || {
+    echo "WARN: could not publish ${RUN_DIR} to ${VOS_DEST}"
+    tail -5 "${RUN_DIR}.publish.log"
+  }
 }
 
 # The image sets PIXI_HOME=/usr/local/share/pixi, which the job user cannot
@@ -473,7 +472,7 @@ done
 
 echo "=== summary ==="
 printf '%s\n' "${RESULTS[@]}" | tee "${RUN_DIR}/summary.txt"
-echo "results: ${ARC_DEST:-${RUN_DIR} (not persisted: no /arc home)}"
+echo "results: ${VOS_DEST:-${RUN_DIR} (not persisted: TORCHFITS_VOS_DEST unset)}"
 if [[ "$fail" -ne 0 ]]; then
   echo "RESULT: FAIL"
   echo "RESULT: FAIL" >> "${RUN_DIR}/summary.txt"
