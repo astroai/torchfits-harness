@@ -12,3 +12,9 @@ build/
 dist/
 *.egg-info/
 .venv/
+
+# Coding-agent and editor state, not project code.
+.agents/
+.codex/
+.jules/
+.cursor/

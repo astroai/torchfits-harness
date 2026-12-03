@@ -87,8 +87,8 @@ def test_bench_report_workflow_publishes_the_csvs_it_cites() -> None:
     benchmarks page, then opens a PR that stages `docs/benchmarks.md` only --
     the CSVs go to a workflow artifact, which expires. So the page cites a run
     with nothing published, and `test_benchmark_run_ids_match_published_assets`
-    (added in the .cursor/ review) fails on the very PR the workflow exists to
-    produce, in the `docs-contract` job that runs on every PR. The workflow can
+    fails on the very PR the workflow exists to produce, in the
+    `docs-contract` job that runs on every PR. The workflow can
     only ever open an unmergeable PR.
 
     The fix is the documented policy rather than a test relaxation: commit the

@@ -53,6 +53,8 @@ behaviour.
 | [Tour](docs/tour.md) | A tested walkthrough of the CLI and API on a real archive file |
 | [Coverage](docs/coverage.md) | Public-surface, Python and C/C++ coverage lanes |
 | [Public surface](docs/public-surface.md) | Generated: symbols no test exercises |
+| [CANFAR lanes](docs/canfar-lanes.md) | Parity gates, replays, benchmarks and real-archive paths in one CANFAR session |
+| [CANFAR test matrix](docs/canfar-test-matrix.md) | torchfits' own suite built per CPython and device on CANFAR |
 
 Usage lives in torchfits: the
 [cookbook](https://github.com/astroai/torchfits/blob/main/docs/cookbook.md)
