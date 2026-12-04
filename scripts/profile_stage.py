@@ -63,6 +63,23 @@ def _source() -> Path:
     return src
 
 
+def _without_trunc0(fn):
+    """Run *fn* with ``os.ftruncate(fd, 0)`` skipped on an already empty
+    file: the staging copy's fresh-file truncation, minus its ext4 effect."""
+    real = os.ftruncate
+
+    def ftruncate(fd: int, length: int) -> None:
+        if length == 0 and os.fstat(fd).st_size == 0:
+            return
+        real(fd, length)
+
+    os.ftruncate = ftruncate
+    try:
+        return fn()
+    finally:
+        os.ftruncate = real
+
+
 def _close_flush(src: Path, work: Path, rounds: int) -> None:
     """Copy one file into a new file with and without ``ftruncate(fd, 0)``.
 
@@ -126,6 +143,7 @@ def main() -> int:
 
     arms = {
         "torchfits": lambda d: tfa.stage_dir(src, d),
+        "torchfits_no_trunc0": lambda d: _without_trunc0(lambda: tfa.stage_dir(src, d)),
         "cp": lambda d: subprocess.run(["cp", "-r", str(src), str(d)], check=True),
         "shutil": lambda d: shutil.copytree(src, d),
     }
@@ -133,7 +151,7 @@ def main() -> int:
     for _ in range(args.rounds):
         for arm, fn in arms.items():
             d = dest()
-            if arm == "torchfits":
+            if arm.startswith("torchfits"):
                 tfa.clear(None)
             t0 = time.perf_counter()
             fn(d)
