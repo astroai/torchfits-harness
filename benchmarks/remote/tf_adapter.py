@@ -277,8 +277,22 @@ def image_dataset(urls: Sequence[str], cache: Path) -> Any:
     from torchfits.data import FitsImageDataset
 
     kw: dict[str, Any] = {}
-    if "return_label" in inspect.signature(FitsImageDataset).parameters:
+    if takes_kwarg(FitsImageDataset, "return_label"):
         # Items are the image alone, like every comparator arm's dataset;
         # torchfits' historical default pairs each with a label 0 tensor.
         kw["return_label"] = False
     return FitsImageDataset(list(urls), hdu=0, cache_dir=cache, **kw)
+
+
+def takes_kwarg(cls: type, name: str) -> bool:
+    """Whether *cls*(...) accepts keyword *name* in any ``__init__`` of its MRO.
+
+    ``inspect.signature(cls)`` shows only the first ``__init__``: a subclass
+    that forwards ``**kwargs`` (``FitsImageDataset``) hides its parent's
+    keywords.
+    """
+    return any(
+        name in inspect.signature(k.__dict__["__init__"]).parameters
+        for k in cls.__mro__
+        if "__init__" in k.__dict__ and k is not object
+    )

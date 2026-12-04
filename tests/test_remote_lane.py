@@ -214,3 +214,24 @@ def test_a_copy_that_lands_short_is_an_error(tmp_path: Path) -> None:
         call()
         with pytest.raises(RuntimeError, match="bytes landed, expected 2880"):
             call.metrics()
+
+
+def test_takes_kwarg_sees_a_parent_keyword_behind_kwargs():
+    """The loader arms drop torchfits' default label when the subject takes
+    ``return_label``; ``FitsImageDataset`` forwards ``**kwargs`` to its parent,
+    which ``inspect.signature`` alone does not show."""
+    from benchmarks.remote.tf_adapter import takes_kwarg
+
+    class Parent:
+        def __init__(self, paths, return_label=True):
+            pass
+
+    class Child(Parent):
+        def __init__(self, paths, **kwargs):
+            super().__init__(paths, **kwargs)
+
+    assert takes_kwarg(Child, "return_label")
+    assert not takes_kwarg(Child, "labels")
+    from torchfits.data import FitsImageDataset
+
+    assert takes_kwarg(FitsImageDataset, "return_label")

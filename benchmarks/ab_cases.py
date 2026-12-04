@@ -641,13 +641,13 @@ def _loader(
     def tf(d: Path, _t: Path) -> Callable[[], Any]:
         from torchfits.data import FitsImageDataset
 
-        import inspect
+        from benchmarks.remote.tf_adapter import takes_kwarg
 
         kw: dict[str, Any] = {}
         # The peer datasets return the image alone; torchfits' historical
         # items are (image, label 0) unless return_label=False (when the
         # subject has it), as in benchmarks/remote/tf_adapter.py.
-        if "return_label" in inspect.signature(FitsImageDataset).parameters:
+        if takes_kwarg(FitsImageDataset, "return_label"):
             kw["return_label"] = False
         if mmap is not None:
             kw["mmap"] = mmap
