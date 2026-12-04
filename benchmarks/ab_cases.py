@@ -605,12 +605,18 @@ class _PeerImages:
 
 
 def _loader(
-    fixture: str, batch_size: int = 16, *, num_workers: int = 0, hdu: int = 0
+    fixture: str,
+    batch_size: int = 16,
+    *,
+    num_workers: int = 0,
+    hdu: int = 0,
+    mmap: bool | str | None = None,
 ) -> dict[str, Factory]:
     """One epoch over a directory of images through a torch DataLoader.
 
     With ``num_workers`` the workers persist across epochs, so a call times
-    the reads in the workers, not their start-up.
+    the reads in the workers, not their start-up. ``mmap`` is passed to
+    torchfits' dataset; ``None`` keeps its default.
     """
 
     def _paths(d: Path) -> list[str]:
@@ -643,6 +649,8 @@ def _loader(
         # subject has it), as in benchmarks/remote/tf_adapter.py.
         if "return_label" in inspect.signature(FitsImageDataset).parameters:
             kw["return_label"] = False
+        if mmap is not None:
+            kw["mmap"] = mmap
         return _epoch(FitsImageDataset(_paths(d), hdu=hdu, **kw))
 
     def _peer(reader: str) -> Factory:
@@ -1121,6 +1129,24 @@ for _t, _dt in _RICE_TYPES.items():
             _cutout(f"rice_{_t}_1024_smooth", 1, (400, 400, 500, 500)),
             R,
             f"100x100 cutout of RICE_1 1024x1024 {_dt}, smooth",
+        )
+    )
+
+
+# Probes (suite "probe", not in the scorecard): loader_epoch_64 with the
+# dataset's mmap set to "auto" (read()'s default) and off, against its
+# default (on).
+P = ("probe",)
+for _m, _v in (("auto", "auto"), ("off", False)):
+    CASES.append(
+        Case(
+            f"loader_epoch_64_mmap_{_m}",
+            "loader",
+            "epoch",
+            "stamps_64",
+            _loader("stamps_64", mmap=_v),
+            P,
+            f"DataLoader epoch, 64 x 64x64 float32 files, dataset mmap={_v!r}",
         )
     )
 

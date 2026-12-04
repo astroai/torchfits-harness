@@ -572,6 +572,40 @@ lane_probe_numa() {
   return "$rc"
 }
 
+# probe-alloc: why do some cases lose to fitsio on CANFAR hosts only? The
+# candidate against astropy, fitsio and cfitsio (bench_ab --peers) on the
+# standard-suite cases in TORCHFITS_SWEEP_FILTER plus the "probe" suite
+# (loader_epoch_64 with the dataset's mmap "auto" and off), under three
+# settings, interleaved, TORCHFITS_SWEEP_REPEATS passes:
+#   default   glibc malloc as shipped
+#   keep      malloc keeps freed memory (no mmap'd chunks up to 32 MiB, no
+#             trim), so a buffer freed by one call is reused by the next
+#             instead of being unmapped and faulted in again
+#   threads1  TORCHFITS_NUM_THREADS=1
+# GLIBC_TUNABLES is set here: CANFAR drops --env values containing '='.
+lane_probe_alloc() {
+  local out="${RUN_DIR}/probe-alloc" r setting rc=0
+  local keep="glibc.malloc.mmap_threshold=33554432:glibc.malloc.trim_threshold=17179869184"
+  local filter="${TORCHFITS_SWEEP_FILTER:-^(loader_epoch_64|cutout_large_64|image_write_float32|image_small_int16|image_large_float32)\$}"
+  mkdir -p "$out"
+  { lscpu; ldd --version | head -1; grep -i allowed_list /proc/self/status
+    cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null; } > "${out}/host.txt" 2>&1
+  for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-3}; r++)); do
+    for setting in default keep threads1; do
+      local env_=(env -u GLIBC_TUNABLES -u TORCHFITS_NUM_THREADS)
+      [[ "$setting" == keep ]] && env_+=("GLIBC_TUNABLES=${keep}")
+      [[ "$setting" == threads1 ]] && env_+=("TORCHFITS_NUM_THREADS=1")
+      local args=(--peers --case-budget "${TORCHFITS_SWEEP_BUDGET:-20}"
+        --fixtures-dir "${SCRATCH}/probe-alloc-fixtures" --subject candidate=installed)
+      "${env_[@]}" "$ENV_PY" benchmarks/bench_ab.py --suite standard --filter "$filter" \
+        "${args[@]}" --run-id "${setting}_standard_r${r}" --output-dir "$out" || rc=1
+      "${env_[@]}" "$ENV_PY" benchmarks/bench_ab.py --suite probe \
+        "${args[@]}" --run-id "${setting}_probe_r${r}" --output-dir "$out" || rc=1
+    done
+  done
+  return "$rc"
+}
+
 lane_scorecard() {
   if [[ ! -f "$SESSION_FLOOR" ]]; then
     echo "FAIL: no session noise floor at ${SESSION_FLOOR}; run the noise-floor lane first"
