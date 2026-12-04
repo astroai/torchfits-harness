@@ -16,9 +16,9 @@ on:
         options: [ubuntu-24.04-arm, ubuntu-latest]
         default: ubuntu-24.04-arm
       mode:
-        description: noise-floor (same build twice), scorecard, remote (local servers, wan, with faults), or stage-profile (stage of a directory vs cp, profiled)
+        description: noise-floor (same build twice), scorecard, remote (local servers, wan, with faults), stage-profile (stage of a directory vs cp, profiled), or ab (the cases in filter, per pool size in threads)
         type: choice
-        options: [noise-floor, scorecard, remote, stage-profile]
+        options: [noise-floor, scorecard, remote, stage-profile, ab]
         default: scorecard
       subject:
         description: "torchfits to measure: pip spec, wheel URL, or gh-run:OWNER/REPO:RUN_ID (that build's validated wheel for this runner)"
@@ -26,6 +26,15 @@ on:
       release:
         description: Earlier release the scorecard compares with
         default: torchfits==1.3.3
+      filter:
+        description: "ab: case_id regex of the standard suite"
+        default: loader_workers_rice
+      threads:
+        description: "ab: TORCHFITS_NUM_THREADS values, comma-separated (0: unset), each run 3 times"
+        default: "0,1"
+      budget:
+        description: "ab: seconds per case and run"
+        default: "20"
 
 permissions:
   contents: read
@@ -117,6 +126,28 @@ jobs:
           sudo apt-get install -y -qq strace > /dev/null || true
           pixi run -e remote subject "$SUBJECT"
           pixi run -e remote python scripts/profile_stage.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: A/B the chosen cases per pool size
+        # The subject and the release interleave by round, each pool size
+        # TORCHFITS_NUM_THREADS sets for both, three passes over the sizes
+        # (the runner drifts).
+        if: inputs.mode == 'ab'
+        env:
+          RELEASE: ${{ inputs.release }}
+          FILTER: ${{ inputs.filter }}
+          THREADS: ${{ inputs.threads }}
+          BUDGET: ${{ inputs.budget }}
+        run: |
+          for r in 1 2 3; do
+            for n in ${THREADS//,/ }; do
+              setting=(env -u TORCHFITS_NUM_THREADS)
+              [[ "$n" == 0 ]] || setting=(env "TORCHFITS_NUM_THREADS=$n")
+              "${setting[@]}" pixi run python benchmarks/bench_ab.py --suite standard \
+                --filter "$FILTER" --case-budget "$BUDGET" \
+                --subject candidate=installed --subject "release=$RELEASE" \
+                --run-id "threads_${n}_r${r}" --output-dir benchmarks_results/ab
+            done
+          done
 
       - name: Upload results
         if: always()
