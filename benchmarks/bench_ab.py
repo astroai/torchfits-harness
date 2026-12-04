@@ -7,10 +7,16 @@ subjects and, optionally, the astropy and fitsio comparators, in one session:
 - every subject gets its own worker process; a wheel or pip spec is installed
   into its own venv (``--system-site-packages`` over this env, ``pip
   --no-deps``), so two torchfits builds run side by side without touching
-  this env's subject, the lock, or ``PYTHONPATH``;
+  this env's subject, the lock, or ``PYTHONPATH``; every comparator library
+  gets its own worker process too;
 - each case warms every arm up, then runs rounds; a round times one batch per
-  arm, and the arm order alternates every round (A B / B A), so drift hits
-  every arm alike;
+  arm, and the arm order rotates by one every round (A B C / B C A / C A B),
+  so drift hits every arm alike and, with three arms or more, no arm ever
+  runs two batches back to back. Every batch then follows another process's
+  batch: on hosts where a process that has just slept runs slower (CANFAR:
+  25-45 % over a 10 ms batch), no arm is favoured. (One shared comparator
+  worker with the order reversed each round left the middle comparators
+  always warm and the subjects cold.)
 - sampling is adaptive: rounds continue until the 95 % CI half-width of every
   arm's median is below ``--ci-target``, or the case budget or round cap is
   reached (at least ``--min-rounds`` always run);
@@ -372,7 +378,8 @@ def run_case(
     t0 = time.perf_counter()
     rnd = 0
     while live:
-        order = base if rnd % 2 == 0 else base[::-1]
+        shift = rnd % len(base) if base else 0
+        order = base[shift:] + base[:shift]
         for arm in order:
             r = arm.worker.call(
                 op="time", case=case.case_id, lib=arm.library, n=arm.batch
@@ -502,7 +509,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "Also time the comparators (astropy, fitsio, CFITSIO direct and, "
             "for the cli cases, fpack/funpack/fitsverify/imcopy; the remote "
-            "suite's workflows) in one comparator worker"
+            "suite's workflows), each in its own worker process"
         ),
     )
     p.add_argument(
@@ -598,9 +605,14 @@ def main(argv: list[str] | None = None) -> int:
                 + ", ".join(sorted(UNAVAILABLE)),
                 flush=True,
             )
-            peer_libs = sorted({lib for c in cases for lib in peer_libraries(c)})
-            workers[""] = Worker("peers", sys.executable, fixtures, peer_libs, log)
-            meta["peers"] = workers[""].call(op="hello")["versions"]
+            meta["peers"] = {}
+            for lib in sorted({lib for c in cases for lib in peer_libraries(c)}):
+                workers[f"peer:{lib}"] = Worker(
+                    lib, sys.executable, fixtures, [lib], log
+                )
+                meta["peers"].update(
+                    workers[f"peer:{lib}"].call(op="hello")["versions"]
+                )
 
         rows: list[dict[str, Any]] = []
         metric_rows: list[dict[str, Any]] = []
@@ -612,7 +624,10 @@ def main(argv: list[str] | None = None) -> int:
             for i, case in enumerate(cases):
                 arms = [Arm(s.name, "torchfits", workers[s.name]) for s in subjects]
                 if args.peers:
-                    arms += [Arm("", lib, workers[""]) for lib in peer_libraries(case)]
+                    arms += [
+                        Arm("", lib, workers[f"peer:{lib}"])
+                        for lib in peer_libraries(case)
+                    ]
                 budget = args.case_budget
                 if args.total_budget > 0:
                     left = args.total_budget - (time.perf_counter() - t_start)
