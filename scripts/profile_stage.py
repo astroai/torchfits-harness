@@ -193,6 +193,19 @@ def main() -> int:
                     continue
                 if secs > 0.001:
                     print(line[:300])
+        # The whole syscall sequence of the first thread that copied a file.
+        full = work / "strace_all.txt"
+        d = dest()
+        subprocess.run(
+            ["strace", "-f", "-T", "-y", "-o", str(full), sys.executable, "-c", code],
+            check=False,
+        )
+        lines = full.read_text().splitlines()
+        copier = next((ln.split()[0] for ln in lines if "sendfile(" in ln), None)
+        print(f"\n--- strace -T -y, every syscall of copy thread {copier}")
+        if copier is not None:
+            for ln in [ln for ln in lines if ln.split()[0] == copier][:80]:
+                print(ln[:300])
         cache = Path(
             os.environ.get("TORCHFITS_CACHE_DIR")
             or Path.home() / ".cache" / "torchfits"
