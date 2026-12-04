@@ -63,6 +63,46 @@ def _source() -> Path:
     return src
 
 
+def _close_flush(src: Path, work: Path, rounds: int) -> None:
+    """Copy one file into a new file with and without ``ftruncate(fd, 0)``.
+
+    On ext4 (``auto_da_alloc``, the default) truncating a file to length 0
+    makes its next ``close()`` start writeback of the data written since,
+    which a fresh file created without truncation does not do.
+    """
+    print("\nmount options of the temp dir:", _sh(f"findmnt -no OPTIONS -T {work}"))
+    size = src.stat().st_size
+    out = work / "flush"
+    res: dict[str, tuple[list[float], list[float]]] = {
+        "create": ([], []),
+        "create+ftruncate0": ([], []),
+    }
+    for _ in range(rounds):
+        for how, (total, close) in res.items():
+            out.unlink(missing_ok=True)
+            t0 = time.perf_counter()
+            s = os.open(src, os.O_RDONLY)
+            d = os.open(out, os.O_WRONLY | os.O_CREAT, 0o644)
+            if how.endswith("ftruncate0"):
+                os.ftruncate(d, 0)
+            done = 0
+            while done < size:
+                done += os.sendfile(d, s, done, size - done)
+            os.close(s)
+            t1 = time.perf_counter()
+            os.close(d)
+            t2 = time.perf_counter()
+            total.append(t2 - t0)
+            close.append(t2 - t1)
+    print(f"--- copy {size} bytes into a new file, then close ({rounds} rounds)")
+    for how, (total, close) in res.items():
+        print(
+            f"{how:20s} total median {statistics.median(total) * 1e3:7.2f} ms"
+            f"   close median {statistics.median(close) * 1e3:7.2f} ms"
+        )
+    out.unlink(missing_ok=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--rounds", type=int, default=20)
@@ -102,6 +142,8 @@ def main() -> int:
         print(
             f"{arm:10s} median {statistics.median(ts) * 1e3:8.2f} ms  min {min(ts) * 1e3:8.2f} ms"
         )
+
+    _close_flush(src / NAMES[0], work, args.rounds)
 
     d = dest()
     tfa.clear(None)
