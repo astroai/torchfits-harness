@@ -204,7 +204,19 @@ def main() -> int:
         copier = next((ln.split()[0] for ln in lines if "sendfile(" in ln), None)
         print(f"\n--- strace -T -y, every syscall of copy thread {copier}")
         if copier is not None:
-            for ln in [ln for ln in lines if ln.split()[0] == copier][:80]:
+            noise = (
+                "futex",
+                "mmap",
+                "munmap",
+                "mprotect",
+                "rt_sig",
+                "gettid",
+                "rseq",
+                "set_robust",
+                "madvise",
+            )
+            mine = [ln for ln in lines if ln.split()[0] == copier]
+            for ln in [ln for ln in mine if not any(n in ln for n in noise)][:200]:
                 print(ln[:300])
         cache = Path(
             os.environ.get("TORCHFITS_CACHE_DIR")
