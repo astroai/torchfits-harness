@@ -38,6 +38,10 @@ on:
       budget:
         description: "ab: seconds per case and run"
         default: "20"
+      peers:
+        description: "ab: also time astropy, fitsio and CFITSIO direct, interleaved with the subjects"
+        type: boolean
+        default: false
       extra:
         description: "ab: one more subject NAME=git+URL@REF, built from source and timed alongside (optional)"
         default: ""
@@ -145,15 +149,17 @@ jobs:
           THREADS: ${{ inputs.threads }}
           BUDGET: ${{ inputs.budget }}
           EXTRA: ${{ inputs.extra }}
+          PEERS: ${{ inputs.peers }}
         run: |
           extra=()
+          if [[ "$PEERS" == true ]]; then extra+=(--peers); fi
           if [[ -n "$EXTRA" ]]; then
             # A clean clone has no extern/cfitsio: vendor it, then build.
             name="${EXTRA%%=*}" url="${EXTRA#*=git+}" src="${RUNNER_TEMP}/extra-src"
             git clone --depth 1 --branch "${url##*@}" "${url%@*}" "$src"
             (cd "$src" && bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt)
             pixi run python -m pip wheel --no-deps -w "${RUNNER_TEMP}/extra-wheel" "$src"
-            extra=(--subject "${name}=$(ls "${RUNNER_TEMP}"/extra-wheel/torchfits-*.whl)")
+            extra+=(--subject "${name}=$(ls "${RUNNER_TEMP}"/extra-wheel/torchfits-*.whl)")
           fi
           for r in 1 2 3; do
             for n in ${THREADS//,/ }; do
