@@ -39,6 +39,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Host
+        # Runners of one image differ in CPU and memory; record which one ran.
+        run: |
+          lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core)'
+          free -m | head -2
+
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
           frozen: true
