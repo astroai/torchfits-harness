@@ -173,6 +173,32 @@ def main() -> int:
             "\n--- strace -c -w (wall time per syscall), one stage in a fresh process"
         )
         print(out.read_text())
+        # Which calls are slow, on which files: every file syscall of one
+        # more stage, with its duration and fd paths; lines over 1 ms.
+        d = dest()
+        code = code.replace(str(work / "dest" / "out"), str(d))
+        trace = work / "strace_T.txt"
+        files = "openat,close,unlink,unlinkat,rename,renameat,renameat2,link,linkat,ftruncate,sendfile,copy_file_range,fsync,fdatasync,flock"
+        subprocess.run(
+            ["strace", "-f", "-T", "-y", "-e", f"trace={files}", "-o", str(trace)]
+            + [sys.executable, "-c", code],
+            check=False,
+        )
+        print("\n--- strace -T -y, file syscalls of one stage taking over 1 ms")
+        for line in trace.read_text().splitlines():
+            if line.rstrip().endswith(">") and "<" in line:
+                try:
+                    secs = float(line.rsplit("<", 1)[1].rstrip(">"))
+                except ValueError:
+                    continue
+                if secs > 0.001:
+                    print(line[:300])
+        cache = Path(
+            os.environ.get("TORCHFITS_CACHE_DIR")
+            or Path.home() / ".cache" / "torchfits"
+        )
+        print("\n--- torchfits cache dir", cache)
+        print(_sh(f"du -sh {cache} 2>/dev/null; find {cache} -type f | head -20"))
     else:
         print("\n(strace not installed)")
     shutil.rmtree(work, ignore_errors=True)
