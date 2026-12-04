@@ -502,6 +502,19 @@ resolve_extra_subjects() {
   done
 }
 
+# A subject venv sees this environment's site-packages: a wheel of the same
+# version as the installed subject is installed with --force-reinstall, and
+# this fails a venv that still imports torchfits from outside itself.
+subject_from_venv() {
+  "${1}/bin/python" - "$1" <<'PY'
+import os, sys, torchfits
+venv = os.path.realpath(sys.argv[1])
+where = os.path.realpath(torchfits.__file__)
+if not where.startswith(venv + os.sep):
+    sys.exit(f"FAIL: subject venv {venv} imports torchfits from {where}")
+PY
+}
+
 # Decompose a filtered table read (scripts/probe_where.py) under the subject,
 # the scorecard's release and TORCHFITS_EXTRA_SUBJECTS, for each
 # TORCHFITS_SWEEP_THREADS value, TORCHFITS_SWEEP_REPEATS times: where they
@@ -521,8 +534,9 @@ probe_lane() {
   for spec in "${specs[@]}"; do
     local venv="${out}/venv-${spec%%=*}"
     "$ENV_PY" -m venv --system-site-packages "$venv" || return 1
-    "${venv}/bin/python" -m pip install --quiet --no-deps "${spec#*=}" \
+    "${venv}/bin/python" -m pip install --quiet --no-deps --force-reinstall "${spec#*=}" \
       > "${LOG_DIR}/probe-subject-${spec%%=*}.log" 2>&1 || return 1
+    subject_from_venv "$venv" || return 1
     pythons+=("${venv}/bin/python")
     labels+=("${spec%%=*}")
   done
@@ -632,8 +646,9 @@ lane_probe_cutout() {
     subjects+=(--subject "$spec")
     local venv="${out}/venv-${spec%%=*}"
     "$ENV_PY" -m venv --system-site-packages "$venv" || return 1
-    "${venv}/bin/python" -m pip install --quiet --no-deps "${spec#*=}" \
+    "${venv}/bin/python" -m pip install --quiet --no-deps --force-reinstall "${spec#*=}" \
       > "${LOG_DIR}/probe-subject-${spec%%=*}.log" 2>&1 || return 1
+    subject_from_venv "$venv" || return 1
     pythons+=("${venv}/bin/python")
     labels+=("${spec%%=*}")
   done
