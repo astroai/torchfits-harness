@@ -32,7 +32,7 @@
 #   TORCHFITS_SWEEP_THREADS  thread-sweep: its values (0: unset)  [1,2,4,8,0]
 #   TORCHFITS_SWEEP_REPEATS  thread-sweep: passes over the values  [1]
 #   TORCHFITS_SWEEP_BUDGET   thread-sweep: seconds per case and value [6]
-#   TORCHFITS_EXTRA_SUBJECTS thread-sweep, probe-where: more NAME:SPEC subjects, comma-separated  [unset]
+#   TORCHFITS_EXTRA_SUBJECTS thread-sweep, probe-where/keep: more NAME:SPEC subjects, comma-separated  [unset]
 set -uo pipefail
 
 : "${TORCHFITS_HARNESS_RUN_ID:=lanes_$(date -u +%Y%m%d_%H%M%S)}"
@@ -469,7 +469,7 @@ lane_thread_sweep() {
 
 # TORCHFITS_EXTRA_SUBJECTS: more NAME:SPEC subjects (comma-separated, split
 # at the first colon; a wheel URL or git+URL@REF, a branch or tag such as a
-# fork's) for the thread-sweep and probe-where lanes, timed alongside the
+# fork's) for the thread-sweep and probe-where/-keep lanes, timed alongside the
 # installed subject and the release. Not NAME=SPEC: the platform drops an
 # --env value that contains `=`. A git+ subject is built into a wheel once
 # per run (zlib headers exported in the lane's own shell), so every lane and
@@ -506,8 +506,12 @@ resolve_extra_subjects() {
 # the scorecard's release and TORCHFITS_EXTRA_SUBJECTS, for each
 # TORCHFITS_SWEEP_THREADS value, TORCHFITS_SWEEP_REPEATS times: where they
 # differ on this host. Records the host's CPU model in cpu.txt.
-lane_probe_where() {
-  local n r py spec rc=0 out="${RUN_DIR}/probe-where"
+# probe-keep runs the probe's keep suite instead: where at 5-93% keep on
+# 200k- and 1M-row tables, the scan's cost against its hit rate.
+lane_probe_where() { probe_lane where; }
+lane_probe_keep() { probe_lane keep; }
+probe_lane() {
+  local suite="$1" n r py spec rc=0 out="${RUN_DIR}/probe-$1"
   local specs=("release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}")
   local pythons=("$ENV_PY") labels=(candidate)
   mkdir -p "$out"
@@ -528,8 +532,8 @@ lane_probe_where() {
       for py in "${!pythons[@]}"; do
         local setting=(env -u TORCHFITS_NUM_THREADS)
         [[ "$n" == 0 ]] || setting=(env "TORCHFITS_NUM_THREADS=${n}")
-        "${setting[@]}" "${pythons[$py]}" scripts/probe_where.py --fixtures "${out}/fixtures" \
-          --label "${labels[$py]}" --out "${out}/probe.jsonl" || rc=1
+        "${setting[@]}" "${pythons[$py]}" scripts/probe_where.py --suite "$suite" \
+          --fixtures "${out}/fixtures" --label "${labels[$py]}" --out "${out}/probe.jsonl" || rc=1
       done
     done
   done
