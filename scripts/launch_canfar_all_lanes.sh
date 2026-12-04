@@ -23,6 +23,7 @@
 #   TORCHFITS_LANE_SECS      per-lane wall-clock cap               [1800]
 #   TORCHFITS_SCORECARD_RELEASE  release the scorecard compares with [torchfits==1.3.3]
 #   TORCHFITS_REF            torchfits checkout ref               [main]
+#   TORCHFITS_REPO_URL       torchfits repository for that ref    [astroai/torchfits]
 #   TORCHFITS_VOS_BASE       VOSpace folder for the results [vos:sfabbro/torchfits-harness-lanes]
 #   TORCHFITS_ALL_CPU/_MEMORY/_MAX_WAIT_SECS/_IMAGE
 set -euo pipefail
@@ -83,7 +84,7 @@ launch_session() {
   local var
   for var in TORCHFITS_WHEEL TORCHFITS_VERSION TORCHFITS_LANE_SECS TORCHFITS_SCORECARD_RELEASE \
       TORCHFITS_NUM_THREADS TORCHFITS_SWEEP_FILTER TORCHFITS_SWEEP_THREADS TORCHFITS_SWEEP_VAR \
-      TORCHFITS_SWEEP_REPEATS TORCHFITS_SWEEP_BUDGET TORCHFITS_EXTRA_SUBJECTS \
+      TORCHFITS_SWEEP_REPEATS TORCHFITS_SWEEP_BUDGET TORCHFITS_EXTRA_SUBJECTS TORCHFITS_REPO_URL \
       TFH_REMOTE_PUBLIC; do
     [[ -n "${!var:-}" ]] && extra_env+=" --env ${var}=${!var}"
   done

@@ -79,11 +79,15 @@ step() {
 }
 
 # --- torchfits checkout at the tag under test --------------------------------
-# One directory per ref: a checkout left by an earlier session at another ref
-# must never supply this run's tests.
-TF_DIR="${DATA_ROOT}/src/torchfits-${REF//\//-}"
+# One directory per commit: a checkout left by an earlier session at another
+# commit (another ref, or a tag since moved) must never supply this run's
+# tests. TORCHFITS_REPO_URL points at a fork (a pre-tag build tagged there).
+TF_URL="${TORCHFITS_REPO_URL:-https://github.com/astroai/torchfits.git}"
+TF_SHA="$(git ls-remote "$TF_URL" "$REF" "${REF}^{}" | awk 'NR==1{f=$1} /\^\{\}$/{p=$1} END{print (p ? p : f)}')"
+[[ -n "$TF_SHA" ]] || { echo "FAIL: ${REF} not found at ${TF_URL}"; exit 1; }
+TF_DIR="${DATA_ROOT}/src/torchfits-${TF_SHA:0:12}"
 if [[ ! -f "${TF_DIR}/pyproject.toml" ]]; then
-  git clone --depth 1 --branch "$REF" https://github.com/astroai/torchfits.git "$TF_DIR" \
+  git clone --depth 1 --branch "$REF" "$TF_URL" "$TF_DIR" \
     > "${OUT}/logs/clone-torchfits.log" 2>&1 || {
     tail -10 "${OUT}/logs/clone-torchfits.log"
     echo "FAIL: clone torchfits ${REF}"

@@ -118,6 +118,7 @@ else
     --env "TORCHFITS_BENCH_WHEELS=${TORCHFITS_BENCH_WHEELS:-vos:sfabbro/torchfits-gpu-bench/wheels}"
     --env "TORCHFITS_WHEEL=${TORCHFITS_WHEEL:-}"
     --env "TORCHFITS_REF=${TORCHFITS_REF:-main}"
+    --env "TORCHFITS_REPO_URL=${TORCHFITS_REPO_URL:-https://github.com/astroai/torchfits.git}"
     --env "TORCH_NUM_THREADS=${TORCH_NUM_THREADS:-${CPU}}"
     --env "OMP_NUM_THREADS=${OMP_NUM_THREADS:-${CPU}}"
   )
@@ -204,6 +205,7 @@ if [[ "${TORCHFITS_CANFAR_FOREGROUND:-0}" != "1" && -z "${TORCHFITS_CANFAR_POLLE
     echo "export TORCHFITS_BENCH_WHEELS=$(printf %q "${TORCHFITS_BENCH_WHEELS:-vos:sfabbro/torchfits-gpu-bench/wheels}")"
     echo "export TORCHFITS_WHEEL=$(printf %q "${TORCHFITS_WHEEL:-}")"
     echo "export TORCHFITS_REF=$(printf %q "${TORCHFITS_REF:-main}")"
+    echo "export TORCHFITS_REPO_URL=$(printf %q "${TORCHFITS_REPO_URL:-https://github.com/astroai/torchfits.git}")"
     echo "export TORCHFITS_CANFAR_POLL_SECS=$(printf %q "${POLL_SECS}")"
     echo "export TORCHFITS_CANFAR_MAX_WAIT_SECS=$(printf %q "${MAX_WAIT_SECS}")"
     echo "export TORCHFITS_CANFAR_EXISTING_SESSION=$(printf %q "${SESSION_ID}")"

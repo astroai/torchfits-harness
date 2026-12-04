@@ -22,6 +22,7 @@
 #   TORCHFITS_WHEEL        pip spec or path for the subject               [torchfits, latest]
 #   TORCHFITS_VERSION      exact release to install (wins over the floor)
 #   TORCHFITS_REF          torchfits checkout ref, for examples/oracle    [main]
+#   TORCHFITS_REPO_URL     repository of that ref (a fork's pre-tag build) [astroai/torchfits]
 #   TORCHFITS_CORPUS_TIER  ci | full                                      [ci]
 #   TORCHFITS_LANE_SECS    per-lane wall-clock cap                        [1800]
 #   TORCHFITS_GPU          set to 1 by the launcher for GPU lanes
@@ -192,15 +193,20 @@ PY
 # A torchfits checkout is needed by three things that deliberately live outside
 # the wheel: the vendored CFITSIO the oracle compiles against, the example
 # gallery, and the real-data tests. It is not the subject - the wheel is.
-# One directory per ref: the data root outlives sessions, and a checkout left
-# at another ref must never supply this run's examples or tests.
+# One directory per commit: the data root outlives sessions, and a checkout
+# left at another commit (another ref, or a tag since moved) must never
+# supply this run's examples or tests. TORCHFITS_REPO_URL points at a fork,
+# e.g. for a pre-tag build tagged there.
 TF_REF="${TORCHFITS_REF:-main}"
-TF_DIR="${TORCHFITS_SOURCE:-${DATA_ROOT}/src/torchfits-${TF_REF//\//-}}"
+TF_URL="${TORCHFITS_REPO_URL:-https://github.com/astroai/torchfits.git}"
+TF_SHA="$(git ls-remote "$TF_URL" "$TF_REF" "${TF_REF}^{}" | awk 'NR==1{f=$1} /\^\{\}$/{p=$1} END{print (p ? p : f)}')"
+[[ -n "$TF_SHA" || -n "${TORCHFITS_SOURCE:-}" ]] || { echo "FAIL: ${TF_REF} not found at ${TF_URL}"; exit 1; }
+TF_DIR="${TORCHFITS_SOURCE:-${DATA_ROOT}/src/torchfits-${TF_SHA:0:12}}"
 if [[ ! -f "${TF_DIR}/pyproject.toml" ]]; then
   mkdir -p "$(dirname "$TF_DIR")"
   echo "--- cloning torchfits ${TF_REF} into ${TF_DIR}"
   git clone --depth 1 --branch "${TF_REF}" \
-    https://github.com/astroai/torchfits.git "$TF_DIR" \
+    "$TF_URL" "$TF_DIR" \
     > "${LOG_DIR}/clone-torchfits.log" 2>&1 || {
     tail -10 "${LOG_DIR}/clone-torchfits.log"
     echo "FAIL: clone torchfits"
