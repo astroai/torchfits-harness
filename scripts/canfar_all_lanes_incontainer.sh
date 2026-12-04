@@ -545,8 +545,9 @@ probe_lane() {
 # TORCHFITS_SWEEP_FILTER (TORCHFITS_SWEEP_BUDGET s each), subject vs release,
 # with the whole run pinned (taskset) to each NUMA node's CPUs in turn, then
 # unpinned, TORCHFITS_SWEEP_REPEATS passes. One fixture set, written by the
-# first run (pinned to the first node), so its pages sit on that node; the
-# node layout and lscpu go to nodes.txt.
+# first run (pinned to the first node), so its pages sit on that node; kept
+# out of the run directory, which is persisted. The node layout and lscpu go
+# to nodes.txt.
 lane_probe_numa() {
   local out="${RUN_DIR}/probe-numa" r node rc=0 d nodes=()
   mkdir -p "$out"
@@ -562,7 +563,7 @@ lane_probe_numa() {
       ${pin[@]+"${pin[@]}"} "$ENV_PY" benchmarks/bench_ab.py --suite standard \
         --case-budget "${TORCHFITS_SWEEP_BUDGET:-20}" \
         --filter "${TORCHFITS_SWEEP_FILTER:-table_large_read|table_large_projection}" \
-        --fixtures-dir "${out}/fixtures" \
+        --fixtures-dir "${SCRATCH}/probe-numa-fixtures" \
         --subject candidate=installed \
         --subject "release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}" \
         --run-id "node_${node}_r${r}" --output-dir "$out" || rc=1
