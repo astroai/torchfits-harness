@@ -55,7 +55,7 @@ jobs:
             spec="${SUBJECT#gh-run:}"
             dir="${RUNNER_TEMP}/subject-wheels"
             gh run download "${spec##*:}" -R "${spec%:*}" -n validated-release-artifacts -D "$dir"
-            SUBJECT="$(ls "$dir"/torchfits-*manylinux*_"$(uname -m)".whl | head -1)"
+            SUBJECT="$(find "$dir" -name "torchfits-*-abi3-manylinux*_$(uname -m).whl" | head -1)"
             test -f "$SUBJECT"
           fi
           echo "spec=$SUBJECT" >> "$GITHUB_OUTPUT"
