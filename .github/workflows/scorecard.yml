@@ -16,9 +16,9 @@ on:
         options: [ubuntu-24.04-arm, ubuntu-latest]
         default: ubuntu-24.04-arm
       mode:
-        description: noise-floor (same build twice), scorecard, or remote (local servers, wan, with faults)
+        description: noise-floor (same build twice), scorecard, remote (local servers, wan, with faults), or stage-profile (stage of a directory vs cp, profiled)
         type: choice
-        options: [noise-floor, scorecard, remote]
+        options: [noise-floor, scorecard, remote, stage-profile]
         default: scorecard
       subject:
         description: "torchfits to measure: pip spec, wheel URL, or gh-run:OWNER/REPO:RUN_ID (that build's validated wheel for this runner)"
@@ -105,6 +105,18 @@ jobs:
           pixi run bench-remote --faults --run-id "$RUN_ID" \
             --subject "release=$RELEASE" --subject "candidate=$SUBJECT"
           cat "benchmarks_results/$RUN_ID/remote.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Profile staging a directory
+        # torchfits.stage of the remote lane's large files against cp and
+        # shutil, with a cProfile and an strace summary of one call: why a
+        # runner shows fs_stage_large_files far slower than cp.
+        if: inputs.mode == 'stage-profile'
+        env:
+          SUBJECT: ${{ steps.subject.outputs.spec }}
+        run: |
+          sudo apt-get install -y -qq strace > /dev/null || true
+          pixi run -e remote subject "$SUBJECT"
+          pixi run -e remote python scripts/profile_stage.py | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload results
         if: always()
