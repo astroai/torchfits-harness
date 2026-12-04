@@ -32,7 +32,7 @@
 #   TORCHFITS_SWEEP_THREADS  thread-sweep: its values (0: unset)  [1,2,4,8,0]
 #   TORCHFITS_SWEEP_REPEATS  thread-sweep: passes over the values  [1]
 #   TORCHFITS_SWEEP_BUDGET   thread-sweep: seconds per case and value [6]
-#   TORCHFITS_EXTRA_SUBJECTS thread-sweep, probe-where/keep: more NAME:SPEC subjects, comma-separated  [unset]
+#   TORCHFITS_EXTRA_SUBJECTS thread-sweep, probe-where/keep/cutout: more NAME:SPEC subjects, comma-separated  [unset]
 set -uo pipefail
 
 : "${TORCHFITS_HARNESS_RUN_ID:=lanes_$(date -u +%Y%m%d_%H%M%S)}"
@@ -469,7 +469,7 @@ lane_thread_sweep() {
 
 # TORCHFITS_EXTRA_SUBJECTS: more NAME:SPEC subjects (comma-separated, split
 # at the first colon; a wheel URL or git+URL@REF, a branch or tag such as a
-# fork's) for the thread-sweep and probe-where/-keep lanes, timed alongside the
+# fork's) for the thread-sweep and probe-where/-keep/-cutout lanes, timed alongside the
 # installed subject and the release. Not NAME=SPEC: the platform drops an
 # --env value that contains `=`. A git+ subject is built into a wheel once
 # per run (zlib headers exported in the lane's own shell), so every lane and
@@ -603,6 +603,64 @@ lane_probe_alloc() {
         "${args[@]}" --run-id "${setting}_probe_r${r}" --output-dir "$out" || rc=1
     done
   done
+  return "$rc"
+}
+
+# probe-cutout: which way of reading one cutout beats fitsio on this host?
+# cutout_large_64 under each value of TORCHFITS_SUBSET_ONESHOT in
+# TORCHFITS_SWEEP_THREADS (a probe build's switch: 0 maps the whole image
+# with WILLNEED, 1 maps it without advice, 2 preads the window's rows, 3 reads
+# through fits_read_subset), then the standard-suite cases in
+# TORCHFITS_SWEEP_FILTER once, for the installed subject, every
+# TORCHFITS_EXTRA_SUBJECTS build and the peers (bench_ab --peers),
+# TORCHFITS_SWEEP_REPEATS passes; each pass also runs scripts/probe_cutout.py
+# under every subject (the cutout and a small read split into open, read and
+# checks, against fitsio, and single system calls timed on this host). With
+# strace in the image, strace -c counts the system calls of 500 cutouts and
+# 500 small reads per subject and of fitsio's. The kernel, transparent huge
+# pages and the scratch file system go to host.txt.
+lane_probe_cutout() {
+  local out="${RUN_DIR}/probe-cutout" r v i op spec rc=0 subjects=(--subject candidate=installed)
+  local values="${TORCHFITS_SWEEP_THREADS:-0,1,2,3}"
+  local filter="${TORCHFITS_SWEEP_FILTER:-image_small_int16|loader_epoch_64}"
+  local fixtures="${SCRATCH}/probe-cutout-fixtures"
+  local pythons=("$ENV_PY") labels=(candidate)
+  mkdir -p "$out"
+  { uname -r; lscpu; cat /sys/kernel/mm/transparent_hugepage/enabled; df -T "$SCRATCH"; } > "${out}/host.txt" 2>&1
+  resolve_extra_subjects || return 1
+  for spec in ${EXTRA_SUBJECTS[@]+"${EXTRA_SUBJECTS[@]}"}; do
+    subjects+=(--subject "$spec")
+    local venv="${out}/venv-${spec%%=*}"
+    "$ENV_PY" -m venv --system-site-packages "$venv" || return 1
+    "${venv}/bin/python" -m pip install --quiet --no-deps "${spec#*=}" \
+      > "${LOG_DIR}/probe-subject-${spec%%=*}.log" 2>&1 || return 1
+    pythons+=("${venv}/bin/python")
+    labels+=("${spec%%=*}")
+  done
+  local args=(--peers --case-budget "${TORCHFITS_SWEEP_BUDGET:-20}"
+    --fixtures-dir "${fixtures}" "${subjects[@]}")
+  for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-3}; r++)); do
+    for v in ${values//,/ }; do
+      env "TORCHFITS_SUBSET_ONESHOT=${v}" "$ENV_PY" benchmarks/bench_ab.py --suite standard \
+        --filter '^cutout_large_64$' "${args[@]}" --run-id "oneshot${v}_r${r}" --output-dir "$out" || rc=1
+    done
+    "$ENV_PY" benchmarks/bench_ab.py --suite standard --filter "$filter" \
+      "${args[@]}" --run-id "cases_r${r}" --output-dir "$out" || rc=1
+    for i in "${!pythons[@]}"; do
+      "${pythons[$i]}" scripts/probe_cutout.py --fixtures "${fixtures}/split" \
+        --modes "$values" --label "${labels[$i]}" --out "${out}/probe.jsonl" || rc=1
+    done
+  done
+  if command -v strace >/dev/null; then
+    for i in "${!pythons[@]}"; do
+      for op in read_subset:0 read_subset:1 read_subset:2 small_read fitsio_cutout fitsio_small; do
+        strace -f -c -o "${out}/strace-${labels[$i]}-${op/:/}.txt" "${pythons[$i]}" \
+          scripts/probe_cutout.py --fixtures "${fixtures}/split" --loop "$op" --n 500 || true
+      done
+    done
+  else
+    echo "no strace in the image" > "${out}/strace-none.txt"
+  fi
   return "$rc"
 }
 
