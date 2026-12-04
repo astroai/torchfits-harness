@@ -540,6 +540,37 @@ probe_lane() {
   return "$rc"
 }
 
+# probe-numa: does a table read run at two speeds per process because of
+# where its threads run relative to the file's pages? The cases in
+# TORCHFITS_SWEEP_FILTER (TORCHFITS_SWEEP_BUDGET s each), subject vs release,
+# with the whole run pinned (taskset) to each NUMA node's CPUs in turn, then
+# unpinned, TORCHFITS_SWEEP_REPEATS passes. One fixture set, written by the
+# first run (pinned to the first node), so its pages sit on that node; the
+# node layout and lscpu go to nodes.txt.
+lane_probe_numa() {
+  local out="${RUN_DIR}/probe-numa" r node rc=0 d nodes=()
+  mkdir -p "$out"
+  command -v taskset >/dev/null || { echo "FAIL: no taskset"; return 1; }
+  for d in /sys/devices/system/node/node[0-9]*; do [[ -d "$d" ]] && nodes+=("${d##*node}"); done
+  { lscpu; grep -i allowed_list /proc/self/status
+    for node in "${nodes[@]}"; do echo "node${node}: $(cat "/sys/devices/system/node/node${node}/cpulist")"; done
+  } > "${out}/nodes.txt" 2>&1
+  for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-3}; r++)); do
+    for node in "${nodes[@]}" unpinned; do
+      local pin=()
+      [[ "$node" == unpinned ]] || pin=(taskset -c "$(cat "/sys/devices/system/node/node${node}/cpulist")")
+      ${pin[@]+"${pin[@]}"} "$ENV_PY" benchmarks/bench_ab.py --suite standard \
+        --case-budget "${TORCHFITS_SWEEP_BUDGET:-20}" \
+        --filter "${TORCHFITS_SWEEP_FILTER:-table_large_read|table_large_projection}" \
+        --fixtures-dir "${out}/fixtures" \
+        --subject candidate=installed \
+        --subject "release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}" \
+        --run-id "node_${node}_r${r}" --output-dir "$out" || rc=1
+    done
+  done
+  return "$rc"
+}
+
 lane_scorecard() {
   if [[ ! -f "$SESSION_FLOOR" ]]; then
     echo "FAIL: no session noise floor at ${SESSION_FLOOR}; run the noise-floor lane first"
