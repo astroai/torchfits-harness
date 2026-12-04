@@ -214,6 +214,16 @@ def _fx_stamps(path: Path) -> None:
         )
 
 
+def _fx_rice_frames(path: Path) -> None:
+    # A directory of 16 RICE_1 1024x1024 int16 frames: each read decodes its
+    # tiles on torchfits' native pool, inside every DataLoader worker.
+    path.mkdir(parents=True, exist_ok=True)
+    for i in range(16):
+        _fx_compressed("RICE_1", (1024, 1024), "int16", 30 + i)(
+            path / f"frame_{i:02d}.fits"
+        )
+
+
 FIXTURES: dict[str, Callable[[Path], None]] = {
     "img_small_i16": _fx_image((64, 64), "int16", 1),
     "img_medium_f32": _fx_image((1024, 1024), "float32", 2),
@@ -231,9 +241,10 @@ FIXTURES: dict[str, Callable[[Path], None]] = {
     "table_narrow_100k": _fx_table_narrow(100_000, 22),
     "header_300": _fx_header,
     "stamps_64": _fx_stamps,
+    "rice_frames_16": _fx_rice_frames,
 }
 
-_DIR_FIXTURES = {"stamps_64"}
+_DIR_FIXTURES = {"stamps_64", "rice_frames_16"}
 
 
 def fixture_path(root: Path, name: str) -> Path:
@@ -531,13 +542,52 @@ def _header(fixture: str) -> dict[str, Factory]:
     return {"torchfits": tf, "astropy": ap, "fitsio": fi, "cfitsio": cf}
 
 
-def _loader(fixture: str, batch_size: int = 16) -> dict[str, Factory]:
-    """One epoch over a directory of stamps through a torch DataLoader."""
+def _peer_read(reader: str, path: str, hdu: int) -> np.ndarray:
+    if reader == "astropy":
+        from astropy.io import fits
+
+        return np.asarray(fits.getdata(path, hdu))
+    if reader == "fitsio":
+        import fitsio
+
+        return fitsio.read(path, ext=hdu)
+    return _cfitsio().read_image(path, hdu)
+
+
+class _PeerImages:
+    """A map-style dataset of one image per file for the peer loader arms;
+    at module level so spawned DataLoader workers can unpickle it."""
+
+    def __init__(self, paths: list[str], reader: str, hdu: int) -> None:
+        self.paths, self.reader, self.hdu = paths, reader, hdu
+
+    def __len__(self) -> int:
+        return len(self.paths)
+
+    def __getitem__(self, i: int) -> Any:
+        return _torch(_peer_read(self.reader, self.paths[i], self.hdu))[None]
+
+
+def _loader(
+    fixture: str, batch_size: int = 16, *, num_workers: int = 0, hdu: int = 0
+) -> dict[str, Factory]:
+    """One epoch over a directory of images through a torch DataLoader.
+
+    With ``num_workers`` the workers persist across epochs, so a call times
+    the reads in the workers, not their start-up.
+    """
 
     def _paths(d: Path) -> list[str]:
         return sorted(str(p) for p in fixture_path(d, fixture).glob("*.fits"))
 
-    def _epoch(loader: Any) -> Callable[[], int]:
+    def _epoch(ds: Any) -> Callable[[], int]:
+        from torch.utils.data import DataLoader
+
+        kw: dict[str, Any] = {}
+        if num_workers:
+            kw = {"num_workers": num_workers, "persistent_workers": True}
+        loader = DataLoader(ds, batch_size=batch_size, **kw)
+
         def call() -> int:
             n = 0
             for _batch in loader:
@@ -547,7 +597,6 @@ def _loader(fixture: str, batch_size: int = 16) -> dict[str, Factory]:
         return call
 
     def tf(d: Path, _t: Path) -> Callable[[], Any]:
-        from torch.utils.data import DataLoader
         from torchfits.data import FitsImageDataset
 
         import inspect
@@ -558,48 +607,21 @@ def _loader(fixture: str, batch_size: int = 16) -> dict[str, Factory]:
         # subject has it), as in benchmarks/remote/tf_adapter.py.
         if "return_label" in inspect.signature(FitsImageDataset).parameters:
             kw["return_label"] = False
-        ds = FitsImageDataset(_paths(d), hdu=0, **kw)
-        return _epoch(DataLoader(ds, batch_size=batch_size, num_workers=0))
+        return _epoch(FitsImageDataset(_paths(d), hdu=hdu, **kw))
 
-    def _peer(read: Callable[[str], np.ndarray]) -> Factory:
+    def _peer(reader: str) -> Factory:
         def factory(d: Path, _t: Path) -> Callable[[], Any]:
-            from torch.utils.data import DataLoader, Dataset
-
-            paths = _paths(d)
-
-            class _DS(Dataset):  # type: ignore[type-arg]
-                def __len__(self) -> int:
-                    return len(paths)
-
-                def __getitem__(self, i: int) -> Any:
-                    return _torch(read(paths[i]))[None]
-
-            return _epoch(DataLoader(_DS(), batch_size=batch_size, num_workers=0))
+            if reader == "cfitsio":
+                _cfitsio()
+            return _epoch(_PeerImages(_paths(d), reader, hdu))
 
         return factory
 
-    def _ap_read(p: str) -> np.ndarray:
-        from astropy.io import fits
-
-        return np.asarray(fits.getdata(p, 0))
-
-    def _fi_read(p: str) -> np.ndarray:
-        import fitsio
-
-        return fitsio.read(p, ext=0)
-
-    def _cf_read(p: str) -> np.ndarray:
-        return _cfitsio().read_image(p, 0)
-
-    def cf(d: Path, t: Path) -> Callable[[], Any]:
-        _cfitsio()
-        return _peer(_cf_read)(d, t)
-
     return {
         "torchfits": tf,
-        "astropy": _peer(_ap_read),
-        "fitsio": _peer(_fi_read),
-        "cfitsio": cf,
+        "astropy": _peer("astropy"),
+        "fitsio": _peer("fitsio"),
+        "cfitsio": _peer("cfitsio"),
     }
 
 
@@ -975,6 +997,15 @@ CASES: list[Case] = [
         _loader("stamps_64"),
         G,
         "DataLoader epoch, 64 x 64x64 float32 files",
+    ),
+    Case(
+        "loader_workers_rice",
+        "loader",
+        "epoch",
+        "rice_frames_16",
+        _loader("rice_frames_16", 4, num_workers=4, hdu=1),
+        S,
+        "DataLoader epoch, 4 persistent workers, 16 RICE 1024x1024 int16 files",
     ),
     # cli: the torchfits command line against the CFITSIO tools (each arm is
     # one process: interpreter or binary start-up is part of what users pay)
