@@ -26,8 +26,11 @@ on:
       release:
         description: Earlier release the scorecard compares with
         default: torchfits==1.3.3
+      suite:
+        description: "ab: the suite the cases come from (standard, or rice: the RICE decoder matrix)"
+        default: standard
       filter:
-        description: "ab: case_id regex of the standard suite"
+        description: "ab: case_id regex within the suite"
         default: loader_workers_rice
       threads:
         description: "ab: TORCHFITS_NUM_THREADS values, comma-separated (0: unset), each run 3 times"
@@ -137,6 +140,7 @@ jobs:
         if: inputs.mode == 'ab'
         env:
           RELEASE: ${{ inputs.release }}
+          SUITE: ${{ inputs.suite }}
           FILTER: ${{ inputs.filter }}
           THREADS: ${{ inputs.threads }}
           BUDGET: ${{ inputs.budget }}
@@ -155,7 +159,7 @@ jobs:
             for n in ${THREADS//,/ }; do
               setting=(env -u TORCHFITS_NUM_THREADS)
               [[ "$n" == 0 ]] || setting=(env "TORCHFITS_NUM_THREADS=$n")
-              "${setting[@]}" pixi run python benchmarks/bench_ab.py --suite standard \
+              "${setting[@]}" pixi run python benchmarks/bench_ab.py --suite "$SUITE" \
                 --filter "$FILTER" --case-budget "$BUDGET" \
                 --subject candidate=installed --subject "release=$RELEASE" "${extra[@]}" \
                 --run-id "threads_${n}_r${r}" --output-dir benchmarks_results/ab

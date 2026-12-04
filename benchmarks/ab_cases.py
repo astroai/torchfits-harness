@@ -224,6 +224,38 @@ def _fx_rice_frames(path: Path) -> None:
         )
 
 
+_RICE_TYPES = {"u8": "uint8", "i16": "int16", "i32": "int32", "f32": "float32"}
+_RICE_SIZES = (256, 1024, 4096)
+
+
+def _fx_rice(dtype: str, n: int, content: str, salt: int) -> Callable[[Path], None]:
+    """A RICE_1 n x n image for the decoder's per-byte cost. ``dtype`` picks
+    the decoder: uint8 (8-bit), int16 (16-bit), int32 and float32 (32-bit;
+    CFITSIO quantizes float32 to int32 before RICE). ``smooth`` is sky-like
+    (a few bits a pixel); ``noisy`` is uniform over the type's range, near
+    full entropy."""
+
+    def make(path: Path) -> None:
+        from astropy.io import fits
+
+        rng = _rng(salt)
+        if content == "smooth":
+            yy, xx = np.mgrid[0:n, 0:n]
+            base = 100.0 + 50.0 * np.sin(xx / 37.0) * np.cos(yy / 53.0)
+            data = base + rng.normal(scale=4.0, size=(n, n))
+        else:
+            top = {"uint8": 255, "int16": 32000, "int32": 2**30, "float32": 1e6}[dtype]
+            data = rng.uniform(0, top, size=(n, n))
+        fits.HDUList(
+            [
+                fits.PrimaryHDU(),
+                fits.CompImageHDU(data.astype(dtype), compression_type="RICE_1"),
+            ]
+        ).writeto(path, overwrite=True)
+
+    return make
+
+
 FIXTURES: dict[str, Callable[[Path], None]] = {
     "img_small_i16": _fx_image((64, 64), "int16", 1),
     "img_medium_f32": _fx_image((1024, 1024), "float32", 2),
@@ -243,6 +275,10 @@ FIXTURES: dict[str, Callable[[Path], None]] = {
     "stamps_64": _fx_stamps,
     "rice_frames_16": _fx_rice_frames,
 }
+for _i, (_t, _n, _c) in enumerate(
+    (t, n, c) for t in _RICE_TYPES for n in _RICE_SIZES for c in ("smooth", "noisy")
+):
+    FIXTURES[f"rice_{_t}_{_n}_{_c}"] = _fx_rice(_RICE_TYPES[_t], _n, _c, 40 + _i)
 
 _DIR_FIXTURES = {"stamps_64", "rice_frames_16"}
 
@@ -1055,6 +1091,38 @@ CASES: list[Case] = [
         "print a 300-card header (astropy fitsheader)",
     ),
 ]
+
+
+# The RICE decoder matrix (suite "rice", not in the scorecard): every pixel
+# type, size and content above read whole, plus a 100x100 cutout of each
+# type's smooth 1024x1024 image.
+R = ("rice",)
+for _t, _dt in _RICE_TYPES.items():
+    for _n in _RICE_SIZES:
+        for _c in ("smooth", "noisy"):
+            _fx = f"rice_{_t}_{_n}_{_c}"
+            CASES.append(
+                Case(
+                    _fx,
+                    "compressed",
+                    "read_full",
+                    _fx,
+                    _gen(_fx, 1),
+                    R,
+                    f"RICE_1 {_n}x{_n} {_dt}, {_c}",
+                )
+            )
+    CASES.append(
+        Case(
+            f"rice_{_t}_cutout_100",
+            "cutout",
+            "cutout",
+            f"rice_{_t}_1024_smooth",
+            _cutout(f"rice_{_t}_1024_smooth", 1, (400, 400, 500, 500)),
+            R,
+            f"100x100 cutout of RICE_1 1024x1024 {_dt}, smooth",
+        )
+    )
 
 
 def registry() -> list[Case]:
