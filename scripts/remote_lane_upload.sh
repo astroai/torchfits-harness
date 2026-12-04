@@ -30,11 +30,36 @@ fi
 if [[ -n "${TFH_UPLOAD_VOS:-}" ]]; then
   echo "[upload] ${DATA} -> ${TFH_UPLOAD_VOS}/${TIER}"
   command -v vcp >/dev/null || { echo "vcp not found: pip install vos" >&2; exit 1; }
-  vmkdir -p "${TFH_UPLOAD_VOS%/}/${TIER}/small" || true
-  for f in "${DATA}"/*.fits "${DATA}/manifest.json"; do
-    vcp "$f" "${TFH_UPLOAD_VOS%/}/${TIER}/"
-  done
-  vcp "${DATA}/small/" "${TFH_UPLOAD_VOS%/}/${TIER}/small/"
+  base="${TFH_UPLOAD_VOS%/}/${TIER}"
+  vmkdir -p "${base}/small" || true
+  # Name the files: vcp copies a source directory into the destination one,
+  # which would nest small/ inside small/.
+  vcp "${DATA}"/*.fits "${DATA}/manifest.json" "${base}/"
+  vcp "${DATA}"/small/*.fits "${base}/small/"
+  # vcp can exit 0 against a degraded vault and leave empty nodes behind:
+  # every node must hold its local file's bytes.
+  python - "${DATA}" "${base}" <<'PY'
+import sys
+from pathlib import Path
+
+import vos
+
+data, base = Path(sys.argv[1]), sys.argv[2]
+client = vos.Client()
+bad = []
+for f in sorted(p for p in data.rglob("*") if p.is_file()):
+    rel = f.relative_to(data).as_posix()
+    try:
+        got = int(client.get_node(f"{base}/{rel}", force=True).props.get("length") or 0)
+    except Exception as exc:  # a missing node is a failed upload too
+        bad.append(f"{rel}: {type(exc).__name__}: {exc}")
+        continue
+    if got != f.stat().st_size:
+        bad.append(f"{rel}: {got} bytes in VOSpace, {f.stat().st_size} local")
+if bad:
+    sys.exit("VOSpace upload incomplete:\n  " + "\n  ".join(bad))
+print(f"[upload] verified {base}")
+PY
 fi
 if [[ -n "${TFH_UPLOAD_FS:-}" ]]; then
   echo "[upload] ${DATA} -> ${TFH_UPLOAD_FS}/${TIER}"

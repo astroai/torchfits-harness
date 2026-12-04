@@ -175,3 +175,42 @@ def test_corrupt_entry_check_understands_the_range_cache(tmp_path: Path) -> None
     data.unlink()
     (cache / ("e" * 32 + ".fits")).write_bytes(body[:-1] + b"x")
     assert _corrupt_entries(cache, src) == ["e" * 32 + ".fits"]
+
+
+class _NoTraffic:
+    kind = "vos"
+
+    def stats(self) -> dict[str, float]:
+        return {}
+
+
+def test_a_copy_that_lands_short_is_an_error(tmp_path: Path) -> None:
+    """An empty VOSpace node or a nested copy must not score as a fast fetch."""
+    from benchmarks.remote.cases import Call
+
+    dest = tmp_path / "dest"
+    dest.mkdir()
+
+    def landed(_: object) -> int:
+        return sum(p.stat().st_size for p in dest.iterdir() if p.is_file())
+
+    def copy(nested: bool, size: int) -> None:
+        d = dest / "small" if nested else dest
+        d.mkdir(exist_ok=True)
+        (d / "a.fits").write_bytes(b"\0" * size)
+
+    call = Call(
+        lambda: copy(False, 2880), _NoTraffic(), payload_bytes=2880, landed=landed
+    )
+    call()
+    assert call.metrics()["payload_bytes"] == 2880
+
+    for nested, size in ((False, 0), (True, 2880)):
+        for p in dest.rglob("*.fits"):
+            p.unlink()
+        call = Call(
+            lambda: copy(nested, size), _NoTraffic(), payload_bytes=2880, landed=landed
+        )
+        call()
+        with pytest.raises(RuntimeError, match="bytes landed, expected 2880"):
+            call.metrics()

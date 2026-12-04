@@ -210,7 +210,14 @@ class Source:
 
 
 class Call:
-    """A timed call plus its untimed hooks (``before``, ``metrics``, ``close``)."""
+    """A timed call plus its untimed hooks (``before``, ``metrics``, ``close``).
+
+    ``landed``, for a call that copies data to local disk, maps the call's
+    return value to the bytes it left there; ``metrics`` raises when that is
+    not ``payload_bytes``, so an arm that fetched an empty or truncated object
+    (a VOSpace node with no data behind it, a nested directory) is an ERROR,
+    not a fast time.
+    """
 
     def __init__(
         self,
@@ -223,6 +230,7 @@ class Call:
         tf_cold: bool = False,
         tf_stats: bool = False,
         scratch: Sequence[Path] = (),
+        landed: Callable[[Any], int] | None = None,
     ) -> None:
         self.fn = fn
         self.src = src
@@ -232,9 +240,12 @@ class Call:
         self.tf_cold = tf_cold
         self.tf_stats = tf_stats
         self.scratch = list(scratch)
+        self.landed = landed
+        self.out: Any = None
 
     def __call__(self) -> Any:
-        return self.fn()
+        self.out = self.fn()
+        return self.out
 
     def before(self) -> None:
         if self.tf_cold:
@@ -245,6 +256,10 @@ class Call:
         self.src.reset()
 
     def metrics(self) -> dict[str, float]:
+        if self.landed is not None:
+            got = self.landed(self.out)
+            if got != self.payload_bytes:
+                raise RuntimeError(f"{got} bytes landed, expected {self.payload_bytes}")
         m: dict[str, float] = dict(self.src.stats())
         m["payload_bytes"] = float(self.payload_bytes)
         m["items"] = float(self.items)
@@ -451,6 +466,7 @@ def _fetch_one(kind: str, name: str) -> dict[str, Factory]:
             cold=[cache],
             tf_cold=True,
             tf_stats=True,
+            landed=lambda out: Path(out).stat().st_size,
         )
 
     def raw(arm: str, how: Callable[[Source, str, Path], None]) -> Factory:
@@ -459,11 +475,13 @@ def _fetch_one(kind: str, name: str) -> dict[str, Factory]:
             src = Source(kind)
             rel = entry(name)["path"]
             (dest,) = _dirs(t, "dest")
+            out = dest / Path(rel).name
             return Call(
-                lambda: how(src, rel, dest / Path(rel).name),
+                lambda: how(src, rel, out),
                 src,
                 payload_bytes=entry(name)["bytes"],
                 cold=[dest],
+                landed=lambda _: out.stat().st_size,
             )
 
         return factory
@@ -847,6 +865,7 @@ def _fetch_many(kind: str) -> dict[str, Factory]:
             cold=[cache],
             tf_cold=True,
             tf_stats=True,
+            landed=lambda out: sum(Path(p).stat().st_size for p in out),
         )
 
     def raw(arm: str, how: Callable[[Source, list[str], Path], None]) -> Factory:
@@ -861,6 +880,10 @@ def _fetch_many(kind: str) -> dict[str, Factory]:
                 payload_bytes=size(),
                 items=len(rels),
                 cold=[dest],
+                # top level only: a copy that nests the directory lands nothing
+                landed=lambda _: sum(
+                    p.stat().st_size for p in dest.iterdir() if p.is_file()
+                ),
             )
 
         return factory
