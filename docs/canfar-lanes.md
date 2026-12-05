@@ -97,6 +97,10 @@ it ends; `pack_summary.txt` has one line per step and `gpu_samples.csv` the
   runs: they perturb each other's timings.
 - The scorecard is CPU work and runs in a CPU session (`noise-floor` then
   `scorecard` lanes), not on the GPU slice.
+- `TFH_AB_RUSAGE=1`, passed to the launcher, reaches the session: every
+  bench_ab run there (the noise floor and the scorecard too) then records
+  each call's minor and major page faults, outside the timed interval, in
+  its `metrics.csv`.
 
 ## Rules
 
