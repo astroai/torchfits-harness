@@ -34,14 +34,11 @@ import pytest
 from astropy.io import fits as afits
 
 import torchfits
+from fits_http import allow_loopback, isolate_caches
 from torchfits import http_util
 from torchfits._io_engine import batch as batch_mod
-from torchfits._io_engine import http_subset
-from torchfits._io_engine.http_subset import HttpRangeUnsupported, read_subset_http
 from torchfits._io_engine.paths import cfitsio_base_path
-
-URL = "http://example.com/remote.fits"
-
+from torchfits_harness import subject_at_least
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -52,15 +49,6 @@ def _header_block(cards: list[str]) -> bytes:
     out = b"".join(c.ljust(80)[:80].encode("latin-1") for c in cards)
     out += b"END".ljust(80)
     return out.ljust(2880, b" ")
-
-
-def _serve_payload(monkeypatch, payload: bytes) -> None:
-    """Mock http_read_range with inclusive-end Range semantics."""
-
-    def fake(url, start, end):
-        return payload[start : end + 1]
-
-    monkeypatch.setattr(http_subset, "http_read_range", fake)
 
 
 def _write_image(tmp_path, data, name="img.fits", **cards) -> str:
@@ -130,39 +118,81 @@ _PRIOR_HDU_TARGET = (
 
 # ---------------------------------------------------------------------------
 # R2-025 -- matched-HDU malformed cards
+#
+# torchfits 1.3 refused these headers in ``_io_engine.http_subset`` (raising
+# its private ``HttpRangeUnsupported``); 1.4.0 replaced that module with the
+# partial-read planner. Either way the public contract is the same and is
+# what is pinned here: a header the Range path cannot size sends the read to
+# the whole-file path (``torchfits.data.remote.resolve_local_path``) instead
+# of leaking ``KeyError``/``ValueError`` or guessing offsets. The whole-file
+# path is pointed at a distinct local file so the answer shows which route
+# served it.
 # ---------------------------------------------------------------------------
 
 
-def _serve_hostile(monkeypatch, shape: str) -> None:
-    _serve_payload(monkeypatch, _HOSTILE_HEADERS[shape])
+@pytest.fixture
+def serve(fits_http):
+    """Serve *payload* over loopback HTTP; return its URL.
+
+    ``serve.server`` is the server, so a test can check that the Range path
+    looked at the file before the whole-file path took over.
+    """
+
+    def start(payload: bytes) -> str:
+        start.server = fits_http({"/remote.fits": payload})
+        return start.server.url("remote.fits")
+
+    return start
+
+
+@pytest.fixture
+def full_file_fallback(monkeypatch, tmp_path):
+    """Route the whole-file path to a local two-HDU file; record its calls."""
+    path = str(tmp_path / "fallback.fits")
+    afits.HDUList(
+        [
+            afits.PrimaryHDU(np.arange(16, dtype=np.float32).reshape(4, 4)),
+            afits.ImageHDU(np.arange(16, dtype=np.float32).reshape(4, 4) + 100),
+        ]
+    ).writeto(path, overwrite=True)
+    calls: list[str] = []
+
+    def resolve(url, *args, **kwargs):
+        calls.append(url)
+        return path
+
+    monkeypatch.setattr("torchfits.data.remote.resolve_local_path", resolve)
+    return calls
 
 
 @pytest.mark.parametrize("shape", sorted(_HOSTILE_HEADERS))
-def test_read_subset_http_matched_hdu_never_leaks_key_error(monkeypatch, shape):
+def test_read_subset_http_matched_hdu_never_leaks_key_error(
+    serve, full_file_fallback, shape
+):
     """A malformed *matched* HDU is a Range-unsuitable file, not a KeyError."""
-    _serve_hostile(monkeypatch, shape)
-    with pytest.raises(HttpRangeUnsupported):
-        read_subset_http(URL, 0, 0, 0, 2, 2)
+    url = serve(_HOSTILE_HEADERS[shape])
+    out = torchfits.read_subset(url, 0, 0, 0, 2, 2)
+    assert full_file_fallback == [url]
+    assert serve.server.gets()[0][2] is not None  # the Range walk came first
+    assert out.flatten().tolist() == [0.0, 1.0, 4.0, 5.0]
 
 
 @pytest.mark.parametrize("shape", sorted(_HOSTILE_HEADERS))
-def test_prior_hdu_malformed_cards_still_typed(monkeypatch, shape):
-    _serve_payload(monkeypatch, _HOSTILE_HEADERS[shape] + _PRIOR_HDU_TARGET)
-    with pytest.raises(HttpRangeUnsupported):
-        read_subset_http(URL, 1, 0, 0, 2, 2)
+def test_prior_hdu_malformed_cards_still_typed(serve, full_file_fallback, shape):
+    url = serve(_HOSTILE_HEADERS[shape] + _PRIOR_HDU_TARGET)
+    out = torchfits.read_subset(url, 1, 0, 0, 2, 2)
+    assert full_file_fallback == [url]
+    assert serve.server.gets()[0][2] is not None  # the Range walk came first
+    assert out.flatten().tolist() == [100.0, 101.0, 104.0, 105.0]
 
 
-def test_prior_hdu_unsupported_bitpix_stops_the_walk(monkeypatch):
+def test_prior_hdu_unsupported_bitpix_stops_the_walk(serve, full_file_fallback):
     """A well-formed but unreadable BITPIX must stop the HDU walk, not be sized.
 
     ``_HOSTILE_HEADERS`` covers *malformed* cards (missing, garbage). BITPIX=28
-    is neither: ``int()`` accepts it, so the only thing standing between the
-    walk and a guessed 4-byte element size is ``_bitpix_elem_bytes``. That
-    guard had no test anywhere -- deleting its raise left 110 tests green
-    across this file, test_subset_http_parity.py, test_remote_http_range.py and
-    test_io_invariants.py -- because the matched-HDU branch calls
-    ``_torch_dtype`` on the very next line, so the matched-HDU test cannot see
-    a regression here either. R2-055.
+    is neither: ``int()`` accepts it, so only an explicit BITPIX check stands
+    between the walk and a guessed 4-byte element size, which would land the
+    read on the wrong bytes of the next HDU. R2-055.
     """
     unsupported = _header_block(
         [
@@ -173,38 +203,42 @@ def test_prior_hdu_unsupported_bitpix_stops_the_walk(monkeypatch):
             "NAXIS2  =                    2",
         ]
     )
-    _serve_payload(monkeypatch, unsupported + _PRIOR_HDU_TARGET)
-    with pytest.raises(HttpRangeUnsupported, match="unsupported BITPIX=28"):
-        read_subset_http(URL, 1, 0, 0, 2, 2)
+    url = serve(unsupported + _PRIOR_HDU_TARGET)
+    out = torchfits.read_subset(url, 1, 0, 0, 2, 2)
+    assert full_file_fallback == [url]
+    assert serve.server.gets()[0][2] is not None  # the Range walk came first
+    assert out.flatten().tolist() == [100.0, 101.0, 104.0, 105.0]
 
 
 @pytest.mark.parametrize("shape", sorted(_HOSTILE_HEADERS))
-def test_public_read_subset_reaches_full_file_fallback(monkeypatch, tmp_path, shape):
+def test_public_read_subset_reaches_full_file_fallback(
+    serve, full_file_fallback, shape
+):
     """The caller must get CFITSIO's answer, not a bare KeyError/ValueError."""
-    _serve_hostile(monkeypatch, shape)
-    local = _write_image(tmp_path, np.arange(16, dtype=np.float32).reshape(4, 4))
-    monkeypatch.setattr(
-        "torchfits.data.remote.resolve_local_path", lambda _url, *a, **k: local
-    )
-    out = torchfits.read_subset(URL, 0, 1, 1, 3, 3)
+    url = serve(_HOSTILE_HEADERS[shape])
+    out = torchfits.read_subset(url, 0, 1, 1, 3, 3)
     assert out.shape == (2, 2)
     assert out.flatten().tolist() == [5.0, 6.0, 9.0, 10.0]
 
 
 @pytest.mark.parametrize("shape", sorted(_HOSTILE_HEADERS))
-def test_open_subset_reader_reaches_full_file_fallback(monkeypatch, tmp_path, shape):
-    _serve_hostile(monkeypatch, shape)
-    local = _write_image(tmp_path, np.arange(16, dtype=np.float32).reshape(4, 4))
-    monkeypatch.setattr(
-        "torchfits.data.remote.resolve_local_path", lambda _url, *a, **k: local
-    )
-    with torchfits.open_subset_reader(URL, hdu=0) as reader:
+def test_open_subset_reader_reaches_full_file_fallback(
+    serve, full_file_fallback, shape
+):
+    url = serve(_HOSTILE_HEADERS[shape])
+    with torchfits.open_subset_reader(url, hdu=0) as reader:
         assert reader.shape == (4, 4)
         assert reader.read_subset(0, 0, 2, 2).shape == (2, 2)
+    assert full_file_fallback == [url]
+    assert serve.server.gets()[0][2] is not None  # the Range walk came first
 
 
-def test_unsupported_bitpix_message_survives_the_wrap(monkeypatch):
-    """An unsupported-but-well-formed BITPIX keeps its own diagnostic."""
+def test_unsupported_bitpix_message_survives_the_wrap(serve):
+    """An unsupported-but-well-formed BITPIX keeps its own diagnostic.
+
+    Without a substitute whole-file path the read downloads the file and the
+    local reader refuses it: the error must still name the BITPIX value.
+    """
     bad = _header_block(
         [
             "SIMPLE  =                    T",
@@ -214,9 +248,10 @@ def test_unsupported_bitpix_message_survives_the_wrap(monkeypatch):
             "NAXIS2  =                    4",
         ]
     )
-    _serve_payload(monkeypatch, bad)
-    with pytest.raises(HttpRangeUnsupported, match="unsupported BITPIX=28"):
-        read_subset_http(URL, 0, 0, 0, 2, 2)
+    url = serve(bad)
+    with pytest.raises(Exception, match="BITPIX") as excinfo:  # noqa: PT011
+        torchfits.read_subset(url, 0, 0, 0, 2, 2)
+    assert not isinstance(excinfo.value, (KeyError, AttributeError))
 
 
 # ---------------------------------------------------------------------------
@@ -273,12 +308,28 @@ def test_batch_info_ignores_a_bracket_directory(tmp_path):
 
 
 def test_batch_info_still_excludes_network_urls(monkeypatch):
+    """Network URLs are never counted as existing files.
+
+    Plain http:// is served by CFITSIO's own driver on every build. https://
+    needs a libcurl-enabled build (the PyPI 1.3.3 wheels have none): there
+    torchfits refuses TLS URLs up front with its documented actionable
+    ValueError, which is the other acceptable outcome for an https list.
+    """
+    from torchfits._io_engine.paths import has_curl_support
+
     monkeypatch.setattr(http_util, "is_internal_url", lambda _u: False)
     monkeypatch.setattr(http_util, "_resolve_public_addrs", lambda _u: ("127.0.0.1",))
     info = torchfits.read_batch_info(
-        ["https://example.test/a.fits", "https://x/b.fits[1]"]
+        ["http://example.test/a.fits", "http://x/b.fits[1]"]
     )
     assert info == {"num_files": 2, "existing_files": 0}
+
+    tls = ["https://example.test/a.fits", "https://x/b.fits[1]"]
+    if has_curl_support():
+        assert torchfits.read_batch_info(tls) == {"num_files": 2, "existing_files": 0}
+    else:
+        with pytest.raises(ValueError, match="libcurl"):
+            torchfits.read_batch_info(tls)
 
 
 def test_batch_info_counts_the_base_file_not_the_filter(tmp_path, monkeypatch):
@@ -312,6 +363,13 @@ class _DegradingHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:  # noqa: A002, A003
         return
 
+    def _send_validators(self) -> None:
+        # torchfits 1.4 reads a URL through Range requests only when it has
+        # a validator to check cached ranges against; without one the reader
+        # downloads the file at open and never meets the degraded server.
+        self.send_header("ETag", '"degrading-v1"')
+        self.send_header("Last-Modified", "Wed, 01 Jan 2025 00:00:00 GMT")
+
     def do_GET(self) -> None:  # noqa: N802
         rng = self.headers.get("Range")
         if rng and rng.startswith("bytes="):
@@ -326,6 +384,7 @@ class _DegradingHandler(BaseHTTPRequestHandler):
             self.send_header(
                 "Content-Range", f"bytes {start}-{end}/{len(type(self).body)}"
             )
+            self._send_validators()
             self.send_header("Content-Length", str(len(chunk)))
             self.end_headers()
             self.wfile.write(chunk)
@@ -337,14 +396,27 @@ class _DegradingHandler(BaseHTTPRequestHandler):
         )
         self.send_response(200)
         self.send_header("Accept-Ranges", "bytes")
+        self._send_validators()
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
 
 
+N = 1024
+FAR = 900
+
+
+def _window(x: int, y: int) -> list[float]:
+    """The 2x2 cutout at (x, y) of the ``arange`` image the server holds."""
+    return [float(r * N + c) for r in (y, y + 1) for c in (x, x + 1)]
+
+
 @pytest.fixture
 def degrading_server(tmp_path, monkeypatch):
-    data = np.arange(64 * 64, dtype=np.float32).reshape(64, 64)
+    # 4 MiB, and cutouts at row FAR: the reader's first header fetch reads
+    # ahead (64 KiB in 1.4), so a cutout near the top would already be cached
+    # and never meet the degraded server.
+    data = np.arange(N * N, dtype=np.float32).reshape(N, N)
     path = _write_image(tmp_path, data, name="big.fits")
 
     class Handler(_DegradingHandler):
@@ -354,9 +426,8 @@ def degrading_server(tmp_path, monkeypatch):
     Handler.serve_ranges = True
     Handler.full_body_is_garbage = False
 
-    monkeypatch.setattr(http_util, "is_internal_url", lambda _u: False)
-    monkeypatch.setattr(http_util, "_resolve_public_addrs", lambda _u: ("127.0.0.1",))
-    monkeypatch.setenv("TORCHFITS_REMOTE_CACHE", str(tmp_path / "cache"))
+    allow_loopback(monkeypatch)
+    isolate_caches(monkeypatch, tmp_path)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -372,14 +443,14 @@ def test_failed_fallback_keeps_serving_the_same_real_error(degrading_server):
     """Attempts 2 and 3 must not degrade into a None-handle AttributeError."""
     url, Handler = degrading_server
     reader = torchfits.open_subset_reader(url, hdu=0)
-    assert reader.shape == (64, 64)
+    assert reader.shape == (N, N)
     Handler.serve_ranges = False
     Handler.full_body_is_garbage = True
 
     errors = []
     for _ in range(3):
         with pytest.raises(Exception) as excinfo:  # noqa: PT011
-            reader.read_subset(0, 0, 2, 2)
+            reader.read_subset(0, FAR, 2, FAR + 2)
         errors.append((type(excinfo.value), str(excinfo.value)))
     assert not any(name == "AttributeError" for name, _ in errors), errors
     assert len({msg for _, msg in errors}) == 1, errors
@@ -393,13 +464,13 @@ def test_failed_fallback_keeps_the_remote_route_usable(degrading_server):
     Handler.serve_ranges = False
     Handler.full_body_is_garbage = True
     with pytest.raises(Exception):  # noqa: PT011
-        reader.read_subset(0, 0, 2, 2)
+        reader.read_subset(0, FAR, 2, FAR + 2)
 
     Handler.serve_ranges = True
     Handler.full_body_is_garbage = False
-    out = reader.read_subset(0, 0, 2, 2)
+    out = reader.read_subset(0, FAR, 2, FAR + 2)
     assert out.shape == (2, 2)
-    assert out.flatten().tolist() == [0.0, 1.0, 64.0, 65.0]
+    assert out.flatten().tolist() == _window(0, FAR)
     reader.close()
 
 
@@ -409,12 +480,20 @@ def test_failed_fallback_leaves_the_reader_closable_and_sized(degrading_server):
     Handler.serve_ranges = False
     Handler.full_body_is_garbage = True
     with pytest.raises(Exception):  # noqa: PT011
-        reader.read_subset(0, 0, 2, 2)
-    assert reader.shape == (64, 64)
+        reader.read_subset(0, FAR, 2, FAR + 2)
+    assert reader.shape == (N, N)
     assert reader.hdu == 0
     reader.close()  # must not raise
 
 
+@pytest.mark.skipif(
+    subject_at_least("1.4.0"),
+    reason="torchfits 1.3.x only: its HTTP SubsetReader swapped in a full "
+    "download when a server began answering 416. In 1.4.0 a reader (or a "
+    "read_subset) of a URL whose headers are already in the range cache "
+    "raises HttpRangeNotSatisfied naming the URL instead; a server that "
+    "refuses Range from the first request is still downloaded whole",
+)
 def test_successful_fallback_still_swaps_in_the_local_reader(
     monkeypatch, tmp_path, degrading_server
 ):
@@ -422,14 +501,11 @@ def test_successful_fallback_still_swaps_in_the_local_reader(
     url, Handler = degrading_server
     reader = torchfits.open_subset_reader(url, hdu=0)
     Handler.serve_ranges = False  # forces the full-file route
-    out = reader.read_subset(0, 0, 2, 2)
+    out = reader.read_subset(0, FAR, 2, FAR + 2)
     assert out.shape == (2, 2)
-    assert out.flatten().tolist() == [0.0, 1.0, 64.0, 65.0]
+    assert out.flatten().tolist() == _window(0, FAR)
     # Second call now goes through the local CFITSIO reader, not HTTP.
-    assert reader.read_subset(1, 1, 3, 3).flatten().tolist() == [
-        65.0,
-        66.0,
-        129.0,
-        130.0,
-    ]
+    assert reader.read_subset(1, FAR + 1, 3, FAR + 3).flatten().tolist() == (
+        _window(1, FAR + 1)
+    )
     reader.close()

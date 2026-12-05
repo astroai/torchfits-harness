@@ -387,6 +387,24 @@ def _process_peak_rss(row: dict[str, Any]) -> str:
     return _fmt_float(max(values) if values else None, 1)
 
 
+def _cpu_description() -> str:
+    """Host CPUs and, in a container, the cgroup quota that actually limits it.
+
+    A CANFAR session sees all 192 CPUs of its host but may use 8: reporting
+    os.cpu_count() alone overstated the machine a run had.
+    """
+    import os
+
+    host = os.cpu_count()
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
+    except (OSError, ValueError):
+        return f"{host}"
+    if quota == "max":
+        return f"{host}"
+    return f"{host} on the host, {int(quota) / int(period):g} by cgroup quota"
+
+
 def write_summary(
     path: Path,
     *,
@@ -519,13 +537,17 @@ def write_summary(
         significant = [d for d in deficits if d.get("significance") == "significant"]
         f.write(f"- TorchFits significant deficits: `{len(significant)}`\n")
         try:
-            import os
             import socket
 
             import torch
 
+            import torchfits
+
+            f.write(
+                f"- torchfits: `{torchfits.__version__}` (torch `{torch.__version__}`)\n"
+            )
             f.write(f"- Hostname: `{socket.gethostname()}`\n")
-            f.write(f"- CPU count: `{os.cpu_count()}`\n")
+            f.write(f"- CPUs: `{_cpu_description()}`\n")
             f.write(f"- torch.get_num_threads(): `{torch.get_num_threads()}`\n")
         except Exception:
             pass

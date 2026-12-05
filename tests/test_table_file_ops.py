@@ -553,19 +553,62 @@ def test_infer_fits_scalar_code_unsigned_dtype_raises_helpful_type_error(
     point at a fix (cast to signed, or use the BZERO unsigned write path)
     instead of the opaque "Cannot infer FITS TFORM" message. Exercised through
     the public ``insert_column``, whose format inference raises it.
+
+    Since torchfits 1.3.2 (7537af7) a *scalar* unsigned column infers the
+    TZERO convention instead (see the test below), so the error is reached
+    through the remaining inference route without an offset layout: a
+    variable-length-array column of unsigned items.
     """
     path = tempfile.NamedTemporaryFile(suffix=".fits", delete=False)
     path.close()
     try:
         torchfits.table.write(path.name, {"A": np.arange(2, dtype=np.int32)}, overwrite=True)
         before = Path(path.name).read_bytes()
+        vla = [np.array([1, 2], dtype=dtype), np.array([3], dtype=dtype)]
         with pytest.raises(TypeError) as excinfo:
-            torchfits.table.insert_column(path.name, "U", np.array([1, 2], dtype=dtype))
+            torchfits.table.insert_column(path.name, "U", vla)
         message = str(excinfo.value)
         assert "unsigned" in message.lower()
         assert signed_name in message
         assert "BZERO" in message
         assert Path(path.name).read_bytes() == before
+    finally:
+        os.unlink(path.name)
+
+
+@pytest.mark.parametrize(
+    "dtype,tform,tzero",
+    [
+        (np.uint16, "I", 2**15),
+        (np.uint32, "J", 2**31),
+        (np.uint64, "K", 2**63),
+    ],
+)
+def test_insert_column_infers_tzero_convention_for_unsigned_dtype(dtype, tform, tzero):
+    """torchfits 1.3.2 (7537af7): insert_column stores uint16/32/64 values as
+    the signed TFORM plus TZERO = 2**(bits-1), the layout table.write uses,
+    instead of raising TypeError; the values round-trip exactly."""
+    from astropy.io import fits
+
+    want = np.array(
+        [0, 1, np.iinfo(dtype).max // 2 + 1, np.iinfo(dtype).max], dtype=dtype
+    )
+    path = tempfile.NamedTemporaryFile(suffix=".fits", delete=False)
+    path.close()
+    try:
+        torchfits.table.write(
+            path.name, {"A": np.arange(want.size, dtype=np.int32)}, overwrite=True
+        )
+        torchfits.table.insert_column(path.name, "U", want)
+        header = torchfits.read_header(path.name, 1)
+        assert header["TFORM2"] in (tform, f"1{tform}")
+        assert int(header["TZERO2"]) == tzero
+        got = torchfits.read(path.name, hdu=1)["U"]
+        assert got.dtype == getattr(torch, np.dtype(dtype).name)
+        np.testing.assert_array_equal(got.numpy(), want)
+        with fits.open(path.name) as hdul:
+            assert hdul[1].data["U"].dtype == np.dtype(dtype)
+            np.testing.assert_array_equal(hdul[1].data["U"], want)
     finally:
         os.unlink(path.name)
 

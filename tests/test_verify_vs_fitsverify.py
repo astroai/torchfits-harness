@@ -1,10 +1,11 @@
 """Cross-check ``torchfits verify`` against NASA HEASARC's ``fitsverify``.
 
-``torchfits verify`` is checksum-scoped by design: it reads DATASUM/CHECKSUM
+``torchfits verify`` is checksum-scoped by default: it reads DATASUM/CHECKSUM
 through the native reader and never shells out.  ``fitsverify`` also checks
-FITS structure, so the two are not interchangeable; this test asserts that
-they **agree on pass/fail** for fixtures that differ only in checksum integrity
-or truncation, and documents the scope difference.
+FITS structure, so the two agree on pass/fail only for fixtures that differ in
+checksum integrity or truncation. ``torchfits verify --strict`` adds the
+standard checks; the second half of this module asserts it gives fitsverify's
+verdict on every byte-level fixture of torchfits' own strict tests.
 
 ``fitsverify`` is not a Python package.  Install it from conda-forge
 (``conda install -c conda-forge fitsverify``) or from HEASoft; the test skips
@@ -103,3 +104,98 @@ def test_verify_is_self_contained(tmp_path):
     assert result.returncode == 0
     assert "fitsverify" not in result.stdout
     assert "fitsverify" not in result.stderr
+
+
+# -- `torchfits verify --strict` against fitsverify (torchfits FN-12) ---------
+#
+# The byte-level fixtures of torchfits' tests/test_cli_verify_strict.py
+# (copied in verify_fixtures.py): valid files, one standard error each, one
+# warning each. fitsverify's own counts are the oracle: a file it reports
+# errors in must fail `verify --strict` (exit 4, or 3 when CFITSIO cannot
+# open it at all), and a file with warnings only must pass.
+
+import json  # noqa: E402
+import re  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import verify_fixtures as vf  # noqa: E402
+
+STRICT_CASES = (
+    [(f"good_{k}", v, "ok") for k, v in sorted(vf.GOOD.items())]
+    + [(f"error_{k}", v[0], "error") for k, v in sorted(vf.ERRORS.items())]
+    + [(f"warning_{k}", v[0], "warning") for k, v in sorted(vf.WARNINGS.items())]
+)
+#: Warnings torchfits reports that fitsverify does not (both pass the file).
+TORCHFITS_ONLY_WARNINGS = {"warning_same_extname"}
+
+
+def _fitsverify_counts(path: Path) -> tuple[int, int]:
+    """(warnings, errors) from `fitsverify -q` (its exit code mixes both)."""
+    out = _fitsverify(path).stdout
+    if "verification OK" in out:
+        return 0, 0
+    m = re.search(r"(\d+) warnings? and (\d+) errors?", out)
+    assert m, out
+    return int(m.group(1)), int(m.group(2))
+
+
+def _has_strict() -> bool:
+    r = subprocess.run(
+        [sys.executable, "-m", "torchfits.cli", "verify", "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return "--strict" in r.stdout
+
+
+HAS_STRICT = _has_strict()
+
+
+@pytest.mark.skipif(not HAS_STRICT, reason="this torchfits has no `verify --strict`")
+@pytest.mark.parametrize(
+    ("name", "data", "kind"), STRICT_CASES, ids=[c[0] for c in STRICT_CASES]
+)
+def test_strict_verdict_matches_fitsverify(tmp_path, name, data, kind):
+    path = tmp_path / f"{name}.fits"
+    path.write_bytes(data)
+    warnings, errors = _fitsverify_counts(path)
+    ours = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "torchfits.cli",
+            "verify",
+            "--strict",
+            "-f",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    detail = (
+        f"fitsverify: {warnings} warnings, {errors} errors\n{ours.stdout}{ours.stderr}"
+    )
+    if kind == "error":
+        assert errors > 0, detail
+        assert ours.returncode in (3, 4), detail
+        return
+    assert errors == 0, detail
+    assert ours.returncode == 0, detail
+    issues = [i for r in json.loads(ours.stdout) for i in r["issues"]]
+    if kind == "ok":
+        assert warnings == 0 and issues == [], detail
+    else:
+        assert issues and all(i["severity"] == "warning" for i in issues), detail
+        if name not in TORCHFITS_ONLY_WARNINGS:
+            assert warnings > 0, detail
+
+
+def test_strict_flag_is_what_makes_standard_errors_fail(tmp_path):
+    """Without --strict, verify stays checksum-scoped (exit 0 on a fill error)."""
+    path = tmp_path / "dfill.fits"
+    path.write_bytes(vf.ERRORS["dfill"][0])
+    assert _fitsverify_counts(path)[1] > 0
+    assert _torchfits_verify(path).returncode == 0

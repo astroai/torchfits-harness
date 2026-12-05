@@ -1,0 +1,31 @@
+{
+  "_doc": "Measured causes and accepted reasons for scorecard losses (scripts/scorecard.py). Key: case_id, or case_id:comparator for one comparator only. Measured on linux-x86_64, 4 shared cores, 2026-11-29, torchfits fix/assessment-wave @ aedfba2.",
+  "cli_compress_rice": {
+    "cause": "Python CLI floor (torchfits 1.4.0rc3, python -X importtime): interpreter start (~10 ms) + imports (~80 ms: numpy ~32 ms, torchfits.cli.common ~14 ms, the torchfits I/O layer and _C ~15 ms; subcommand modules load lazily and torch is never imported) = ~0.1 s per process before any work; the RICE encode itself is ~10 ms. fpack is a C binary (~16 ms total)",
+    "accepted": "yes for 1.4.0: a Python process cannot start in a C binary's 15 ms; per-file cost amortises with `torchfits compress -J` over many files or `torchfits.write(compress=...)` in process"
+  },
+  "cli_decompress_rice": {
+    "cause": "Python CLI floor (torchfits 1.4.0rc3, python -X importtime): interpreter start (~10 ms) + imports (~80 ms: numpy ~32 ms, torchfits.cli.common ~14 ms, the torchfits I/O layer and _C ~15 ms; subcommand modules load lazily and torch is never imported) = ~0.1 s per process before any work; funpack is a C binary (~17 ms)",
+    "accepted": "yes for 1.4.0: same as cli_compress_rice"
+  },
+  "cli_cutout_large": {
+    "cause": "Python CLI floor (torchfits 1.4.0rc3, python -X importtime): interpreter start (~10 ms) + imports (~80 ms: numpy ~32 ms, torchfits.cli.common ~14 ms, the torchfits I/O layer and _C ~15 ms; subcommand modules load lazily and torch is never imported) = ~0.1 s per process before any work; imcopy reads the 256x256 section in ~7 ms",
+    "accepted": "yes for 1.4.0: same as cli_compress_rice (in process, torchfits.read_subset beats CFITSIO direct: cutout_large_64)"
+  },
+  "cli_verify_mef": {
+    "cause": "no torch import here: interpreter start (~20 ms) + CLI module imports (~65 ms, python -X importtime) + the --strict structural walk in Python (~35 ms) against fitsverify's C binary (~5 ms)",
+    "accepted": "Python CLI floor; per-file cost amortises with `torchfits verify -J` over many files"
+  },
+  "header_300_cards:cfitsio": {
+    "cause": "the CFITSIO-direct arm returns ffhdr2str's raw 80-char card string without parsing; torchfits builds a typed Header from the 300 cards (it beats astropy and fitsio, which also parse)",
+    "accepted": "yes: a raw string is the floor, not a parsed header"
+  },
+  "loader_epoch_64": {
+    "cause": "not reproduced in isolation: per item, FitsImageDataset.__getitem__ costs 17.6 us against 21.1 us for CFITSIO direct and 22.2 us for fitsio (min of 30 epochs over the 64 stamps, same host). The quick-profile loss had a 1.25-5.15 CI on a shared host, and the case still built (image, label 0) items until the harness passed return_label=False",
+    "accepted": "pending: re-measure in the full profile on a quiet host"
+  },
+  "compressed_write_rice_int16": {
+    "cause": "not reproduced in isolation: min of 40 writes of the same 1024x1024 int16 tile-compressed with RICE_1 (identical 1.7 MB outputs): torchfits 5.4-7.5 ms, CFITSIO direct 9.2 ms, fitsio 9.2 ms (two passes, same host). The quick-profile loss (ratio 1.10, CI 1.02-1.14 against a 5 % floor) came from a 1.5 s budget on a shared host, where dirty-page writeback lands on whichever arm is writing",
+    "accepted": "pending: re-measure in the full profile on a quiet host"
+  }
+}

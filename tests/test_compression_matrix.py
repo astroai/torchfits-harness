@@ -214,11 +214,17 @@ def test_plio_positive_integer_lossless(tmp_path, dtype, positive):
 )
 def test_plio_invalid_data_rejected(tmp_path, dtype, positive):
     """PLIO_1 payloads outside CFITSIO's format raise instead of corrupting
-    the file (regression guard for the PLIO heap-overflow fix)."""
+    the file (regression guard for the PLIO heap-overflow fix).
+
+    Since the torchfits RC the range is checked up front (ValueError naming
+    the codec) instead of surfacing CFITSIO's compressed-image error; either
+    way no output file may be left behind.
+    """
     data = _make(dtype, (64, 64), positive=positive)
     path = str(tmp_path / f"plio_bad_{dtype}.fits")
-    with pytest.raises(RuntimeError, match="compressed image"):
+    with pytest.raises(ValueError, match=r"PLIO_1 can only store pixel values"):
         torchfits.write(path, data, overwrite=True, compress="PLIO_1")
+    assert not os.path.exists(path)
 
 
 def test_plio_float_rejected(tmp_path):
@@ -239,11 +245,15 @@ def test_plio_float_rejected(tmp_path):
 
 
 def test_hcompress_1d_rejected(tmp_path):
-    """HCOMPRESS needs 2D tiles; a 1D image must raise a clear error."""
+    """HCOMPRESS needs 2D tiles; a 1D image must raise a clear error.
+
+    Since the torchfits RC this is a ValueError raised before writing.
+    """
     data = torch.as_tensor(_rng().integers(0, 30000, 64).astype(np.int16))
     path = str(tmp_path / "hcomp_1d.fits")
-    with pytest.raises(RuntimeError, match="HCOMPRESS.*2D"):
+    with pytest.raises(ValueError, match=r"HCOMPRESS_1 needs 2-D tiles"):
         torchfits.write(path, data, overwrite=True, compress="HCOMPRESS_1")
+    assert not os.path.exists(path)
 
 
 # ---------------------------------------------------------------------------

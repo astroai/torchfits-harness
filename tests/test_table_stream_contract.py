@@ -102,17 +102,35 @@ def test_where_read_rejects_non_positive_start_row(tmp_path, bad_start):
         torchfits.table.read_torch(path, where="A > 1", start_row=bad_start)
 
 
-def test_where_read_rejects_num_rows_below_minus_one(tmp_path):
+# torchfits 1.3.2 (59a6b5c, changelog "Return typed empty columns for 0-row
+# tables and num_rows=0") accepts num_rows=0; the message changed from
+# "num_rows must be > 0 or -1" to the one below. Anything below -1 still raises.
+_NUM_ROWS_MESSAGE = r"num_rows must be >= 0, or -1 for all rows"
+
+
+@pytest.mark.parametrize("bad_num_rows", [-2, -5])
+def test_where_read_rejects_num_rows_below_minus_one(tmp_path, bad_num_rows):
     path = _write_plain_table(tmp_path / "t.fits")
-    with pytest.raises(ValueError, match="num_rows must be > 0 or -1"):
-        torchfits.table.read_torch(path, where="A > 1", num_rows=-2)
+    with pytest.raises(ValueError, match=_NUM_ROWS_MESSAGE):
+        torchfits.table.read_torch(path, where="A > 1", num_rows=bad_num_rows)
+
+
+@pytest.mark.parametrize("mmap", [True, False])
+@pytest.mark.parametrize("where", [None, "A > 1"])
+def test_num_rows_zero_returns_typed_empty_columns(tmp_path, mmap, where):
+    """num_rows=0 is a valid empty window on both routes, not an error."""
+    path = _write_plain_table(tmp_path / "t.fits")
+    out = torchfits.table.read_torch(path, where=where, num_rows=0, mmap=mmap)
+    assert set(out) == {"A", "B"}
+    assert out["A"].dtype == torch.int32 and out["A"].shape == (0,)
+    assert out["B"].dtype == torch.float32 and out["B"].shape == (0,)
 
 
 @pytest.mark.parametrize(
     "kwargs, message",
     [
         ({"start_row": 0}, r"start_row must be >= 1"),
-        ({"num_rows": -2}, "num_rows must be > 0 or -1"),
+        ({"num_rows": -2}, _NUM_ROWS_MESSAGE),
         ({"mmap": "sometimes"}, "mmap must be bool or 'auto'"),
     ],
 )

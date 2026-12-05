@@ -3,8 +3,9 @@
 # gates and benchmarks, optionally one GPU session for the device lanes.
 #
 # Each session clones this repository into /scratch, runs
-# scripts/canfar_all_lanes_incontainer.sh, and leaves its per-lane logs and CSVs
-# under /scratch/torchfits-harness/<run id>/ on the scratch volume.
+# scripts/canfar_all_lanes_incontainer.sh, and publishes its per-lane logs and
+# CSVs to VOSpace (TORCHFITS_VOS_BASE/<run id>-<tag>); the launcher fetches
+# them into benchmarks_results/<run id>-<tag>/.
 #
 # Usage:
 #   bash scripts/launch_canfar_all_lanes.sh                      # CPU lanes
@@ -17,8 +18,13 @@
 #   TORCHFITS_GPU_LANES      lanes for the GPU session            [bench-gpu]
 #   TORCHFITS_DATA_ROOT      persistent data on the scratch mount [/scratch/torchfits-data]
 #   TORCHFITS_CORPUS_TIER    ci | full                            [ci]
+#   TORCHFITS_WHEEL          wheel URL or pip spec to test (wins)  [unset]
 #   TORCHFITS_VERSION        exact torchfits release to test      [unset: latest]
+#   TORCHFITS_LANE_SECS      per-lane wall-clock cap               [1800]
+#   TORCHFITS_SCORECARD_RELEASE  release the scorecard compares with [torchfits==1.3.3]
 #   TORCHFITS_REF            torchfits checkout ref               [main]
+#   TORCHFITS_REPO_URL       torchfits repository for that ref    [astroai/torchfits]
+#   TORCHFITS_VOS_BASE       VOSpace folder for the results [vos:sfabbro/torchfits-harness-lanes]
 #   TORCHFITS_ALL_CPU/_MEMORY/_MAX_WAIT_SECS/_IMAGE
 set -euo pipefail
 
@@ -47,11 +53,22 @@ GPU_CPU="${TORCHFITS_ALL_GPU_CPU:-8}"
 GPU_MEMORY="${TORCHFITS_ALL_GPU_MEMORY:-48}"
 MAX_WAIT="${TORCHFITS_ALL_MAX_WAIT_SECS:-10800}"
 POLL="${TORCHFITS_ALL_POLL_SECS:-30}"
+VOS_BASE="${TORCHFITS_VOS_BASE:-vos:sfabbro/torchfits-harness-lanes}"
 RUN_ID="${TORCHFITS_ALL_RUN_ID:-lanes_$(date -u +%Y%m%d_%H%M%S)}"
+
+# The platform drops an --env value that contains '=' without a word (a
+# torchfits==1.3.3 subject vanished from a probe run): refuse it here.
+if [[ "${TORCHFITS_EXTRA_SUBJECTS:-}" == *=* ]]; then
+  echo "FAIL: TORCHFITS_EXTRA_SUBJECTS contains '=', which the platform drops;" \
+    "write NAME:SPEC with a spec free of '=' (torchfits<1.3.4, a wheel URL, git+URL@REF)" >&2
+  exit 2
+fi
 
 if [[ -n "$COLLECT_DIR" ]]; then
   OUT="$(cd "$COLLECT_DIR" && pwd)"
+  # The local directory is canfar_<run id>; the sessions publish under <run id>.
   RUN_ID="$(basename "$OUT")"
+  RUN_ID="${RUN_ID#canfar_}"
 else
   OUT="${ROOT_DIR}/benchmarks_results/canfar_${RUN_ID}"
   mkdir -p "$OUT"
@@ -71,6 +88,14 @@ launch_session() {
   name="$(printf '%s' "$name" | tr '_.' '--' | tr -cd '[:alnum:]-')"
   local gpu_args=""
   [[ "$gpu" == "1" ]] && gpu_args="--gpu 1"
+  # The subject and the lane settings reach the session only if passed here.
+  local var
+  for var in TORCHFITS_WHEEL TORCHFITS_VERSION TORCHFITS_LANE_SECS TORCHFITS_SCORECARD_RELEASE \
+      TORCHFITS_NUM_THREADS TORCHFITS_SWEEP_FILTER TORCHFITS_SWEEP_THREADS TORCHFITS_SWEEP_VAR \
+      TORCHFITS_SWEEP_REPEATS TORCHFITS_SWEEP_BUDGET TORCHFITS_EXTRA_SUBJECTS TORCHFITS_REPO_URL \
+      TFH_REMOTE_PUBLIC; do
+    [[ -n "${!var:-}" ]] && extra_env+=" --env ${var}=${!var}"
+  done
 
   # The platform splits its command on whitespace and rejects `$`, so the
   # remote is tab-encoded and contains no shell expansion.
@@ -90,6 +115,7 @@ launch_session() {
       --env "TORCHFITS_DATA_ROOT=${DATA_ROOT}" \
       --env "TORCHFITS_CORPUS_TIER=${TIER}" \
       --env "TORCHFITS_REF=${TORCHFITS_REF:-main}" \
+      --env "TORCHFITS_VOS_DEST=${VOS_BASE}/${RUN_ID}-${tag}" \
       ${extra_env} \
       -- bash -c "$tabs" > "${dir}/create.log" 2>&1; then
     echo "[FAIL] ${tag}: session create failed (see ${dir}/create.log)"
@@ -144,6 +170,13 @@ for dir in "$OUT"/*/; do
     sleep "$POLL"
   done
   canfar logs "$session_id" > "${dir}/canfar_logs.txt" 2>&1 || true
+  # The session published its run directory to VOSpace (its /scratch is gone).
+  if TORCHFITS_VOS_BASE="$VOS_BASE" bash scripts/fetch_canfar_bench_vos.sh "${RUN_ID}-${tag}" \
+      > "${dir}/fetch.log" 2>&1; then
+    echo "   ${tag}: results in benchmarks_results/${RUN_ID}-${tag}"
+  else
+    echo "   ${tag}: results not fetched (see ${dir}/fetch.log)"
+  fi
   if grep -q '^RESULT: PASS' "${dir}/canfar_logs.txt"; then
     grep -E '^\[ (OK|FAIL) \]' "${dir}/canfar_logs.txt" || true
   else

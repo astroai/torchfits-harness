@@ -1,0 +1,180 @@
+name: Scorecard
+
+# A release scorecard (or the noise floor it is judged against) on a GitHub
+# runner, for machine classes there is no quiet host for, such as Linux
+# aarch64. Manual only. Measure the runner's floor first and commit it as
+# benchmarks/baselines/gate-noise-floor-linux-<machine>.csv: the scorecard
+# refuses to score without the floor for its host. Results are uploaded as an
+# artifact and published by hand (docs/assets/bench/<run-id>/).
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label
+        type: choice
+        options: [ubuntu-24.04-arm, ubuntu-latest]
+        default: ubuntu-24.04-arm
+      mode:
+        description: noise-floor (same build twice), scorecard, remote (local servers, wan, with faults), stage-profile (stage of a directory vs cp, profiled), or ab (the cases in filter, per pool size in threads)
+        type: choice
+        options: [noise-floor, scorecard, remote, stage-profile, ab]
+        default: scorecard
+      subject:
+        description: "torchfits to measure: pip spec, wheel URL, or gh-run:OWNER/REPO:RUN_ID (that build's validated wheel for this runner)"
+        required: true
+      release:
+        description: Earlier release the scorecard compares with
+        default: torchfits==1.3.3
+      suite:
+        description: "ab: the suite the cases come from (standard, or rice: the RICE decoder matrix)"
+        default: standard
+      filter:
+        description: "ab: case_id regex within the suite"
+        default: loader_workers_rice
+      threads:
+        description: "ab: TORCHFITS_NUM_THREADS values, comma-separated (0: unset), each run 3 times"
+        default: "0,1"
+      budget:
+        description: "ab: seconds per case and run"
+        default: "20"
+      peers:
+        description: "ab: also time astropy, fitsio and CFITSIO direct, interleaved with the subjects"
+        type: boolean
+        default: false
+      extra:
+        description: "ab: one more subject NAME=git+URL@REF, built from source and timed alongside (optional)"
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  scorecard:
+    name: ${{ inputs.mode }} (${{ inputs.runner }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Host
+        # Runners of one image differ in CPU and memory; record which one ran.
+        run: |
+          lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core)'
+          free -m | head -2
+
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          frozen: true
+
+      - name: Resolve the subject
+        # gh-run:OWNER/REPO:RUN_ID takes a torchfits build_wheels run's
+        # validated wheel for this runner: a pre-tag build has no public URL.
+        id: subject
+        env:
+          SUBJECT: ${{ inputs.subject }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$SUBJECT" == gh-run:* ]]; then
+            spec="${SUBJECT#gh-run:}"
+            dir="${RUNNER_TEMP}/subject-wheels"
+            gh run download "${spec##*:}" -R "${spec%:*}" -n validated-release-artifacts -D "$dir"
+            SUBJECT="$(find "$dir" -name "torchfits-*-abi3-manylinux*_$(uname -m).whl" | head -1)"
+            test -f "$SUBJECT"
+          fi
+          echo "spec=$SUBJECT" >> "$GITHUB_OUTPUT"
+
+      - name: Install the subject
+        env:
+          SUBJECT: ${{ steps.subject.outputs.spec }}
+        run: |
+          pixi run subject "$SUBJECT"
+          pixi run python -c "import torchfits_harness; print('subject:', torchfits_harness.subject())"
+
+      - name: Measure the noise floor
+        if: inputs.mode == 'noise-floor'
+        env:
+          SUBJECT: ${{ steps.subject.outputs.spec }}
+        run: |
+          FLOOR="benchmarks_results/gate-noise-floor-linux-$(uname -m).csv"
+          pixi run bench-noise-floor --subject "$SUBJECT" --suite standard -o "$FLOOR"
+          cat "$FLOOR" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the full scorecard
+        if: inputs.mode == 'scorecard'
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          RUN_ID="scorecard_linux_$(uname -m)_$(date -u +%Y%m%d_%H%M%S)"
+          pixi run scorecard --profile full --release "$RELEASE" --run-id "$RUN_ID"
+          cat "benchmarks_results/$RUN_ID/scorecard.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the remote lane against the release
+        # Local HTTP and MinIO servers behind the wan profile; the candidate
+        # and the release interleave in one session, so their ratio does not
+        # depend on the runner. The remote env has its own subject.
+        if: inputs.mode == 'remote'
+        env:
+          SUBJECT: ${{ steps.subject.outputs.spec }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          RUN_ID="remote_ci_wan_linux_$(uname -m)_$(date -u +%Y%m%d_%H%M%S)"
+          pixi run -e remote subject "$SUBJECT"
+          pixi run bench-remote --faults --run-id "$RUN_ID" \
+            --subject "release=$RELEASE" --subject "candidate=$SUBJECT"
+          cat "benchmarks_results/$RUN_ID/remote.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Profile staging a directory
+        # torchfits.stage of the remote lane's large files against cp and
+        # shutil, with a cProfile and an strace summary of one call: why a
+        # runner shows fs_stage_large_files far slower than cp.
+        if: inputs.mode == 'stage-profile'
+        env:
+          SUBJECT: ${{ steps.subject.outputs.spec }}
+        run: |
+          sudo apt-get install -y -qq strace > /dev/null || true
+          pixi run -e remote subject "$SUBJECT"
+          pixi run -e remote python scripts/profile_stage.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: A/B the chosen cases per pool size
+        # The subject and the release interleave by round, each pool size
+        # TORCHFITS_NUM_THREADS sets for both, three passes over the sizes
+        # (the runner drifts).
+        if: inputs.mode == 'ab'
+        env:
+          RELEASE: ${{ inputs.release }}
+          SUITE: ${{ inputs.suite }}
+          FILTER: ${{ inputs.filter }}
+          THREADS: ${{ inputs.threads }}
+          BUDGET: ${{ inputs.budget }}
+          EXTRA: ${{ inputs.extra }}
+          PEERS: ${{ inputs.peers }}
+        run: |
+          extra=()
+          if [[ "$PEERS" == true ]]; then extra+=(--peers); fi
+          if [[ -n "$EXTRA" ]]; then
+            # A clean clone has no extern/cfitsio: vendor it, then build.
+            name="${EXTRA%%=*}" url="${EXTRA#*=git+}" src="${RUNNER_TEMP}/extra-src"
+            git clone --depth 1 --branch "${url##*@}" "${url%@*}" "$src"
+            (cd "$src" && bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt)
+            pixi run python -m pip wheel --no-deps -w "${RUNNER_TEMP}/extra-wheel" "$src"
+            extra+=(--subject "${name}=$(ls "${RUNNER_TEMP}"/extra-wheel/torchfits-*.whl)")
+          fi
+          for r in 1 2 3; do
+            for n in ${THREADS//,/ }; do
+              setting=(env -u TORCHFITS_NUM_THREADS)
+              [[ "$n" == 0 ]] || setting=(env "TORCHFITS_NUM_THREADS=$n")
+              "${setting[@]}" pixi run python benchmarks/bench_ab.py --suite "$SUITE" \
+                --filter "$FILTER" --case-budget "$BUDGET" \
+                --subject candidate=installed --subject "release=$RELEASE" "${extra[@]}" \
+                --run-id "threads_${n}_r${r}" --output-dir benchmarks_results/ab
+            done
+          done
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.mode }}-${{ github.run_id }}
+          path: benchmarks_results/

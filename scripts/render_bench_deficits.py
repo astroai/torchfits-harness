@@ -75,6 +75,7 @@ def _fmt_lag(raw: str) -> str:
 
 
 def render_deficits(csv_path: Path, *, max_rows: int = 40) -> str:
+    """At most ``max_rows`` rows per platform, largest lag first."""
     rows: list[dict[str, str]] = []
     with csv_path.open(newline="", encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
@@ -83,8 +84,11 @@ def render_deficits(csv_path: Path, *, max_rows: int = 40) -> str:
         "## Performance deficits",
         "",
         "Cases where torchfits is **not** first in its comparison family "
-        "(CPU and GPU). GPU lags may reflect software or hardware limits — "
-        "they are listed, not hidden.",
+        f"(CPU and GPU), at most {max_rows} per platform, largest lag first. "
+        "GPU lags may reflect software or hardware limits — they are listed, "
+        "not hidden. **Method** is the torchfits arm (`torchfits`: the default "
+        "API; `_specialized`: the open-once / subset-reader path; `_device`: a "
+        "GPU destination); each is ranked in its own family.",
         "",
     ]
     if not rows:
@@ -94,11 +98,29 @@ def render_deficits(csv_path: Path, *, max_rows: int = 40) -> str:
 
     lines.extend(
         [
-            "| Platform | Domain | Case | mmap | torchfits | Peak RSS (MB) | Winner | Lag |",
-            "|---|---|---|---|---:|---:|---|---:|",
+            "| Platform | Domain | Case | Method | mmap | torchfits | Peak RSS (MB) | Winner | Lag |",
+            "|---|---|---|---|---|---:|---:|---|---:|",
         ]
     )
-    for row in rows[:max_rows]:
+    def _lag(row: dict[str, str]) -> float:
+        try:
+            return float(row.get("lag_ratio") or 0.0)
+        except ValueError:
+            return 0.0
+
+    by_platform: dict[str, list[dict[str, str]]] = {}
+    for row in rows:
+        plat = _platform_label(
+            row.get("host") or "",
+            row.get("metadata") or "",
+            case=str(row.get("case_label") or row.get("case_id") or "-"),
+        )
+        by_platform.setdefault(plat, []).append(row)
+    shown: list[dict[str, str]] = []
+    for group in by_platform.values():
+        shown += sorted(group, key=_lag, reverse=True)[:max_rows]
+
+    for row in shown:
         case = row.get("case_label") or row.get("case_id") or "-"
         mmap = row.get("mmap_target") or "-"
         tf = _fmt_time(row.get("torchfits_time_s") or "")
@@ -111,14 +133,15 @@ def render_deficits(csv_path: Path, *, max_rows: int = 40) -> str:
             case=str(case),
         )
         domain = _domain_label(row.get("domain", "-"))
+        method = row.get("torchfits_method") or "-"
         lines.append(
-            f"| {plat} | {domain} | {case} | {mmap} | {tf} | "
+            f"| {plat} | {domain} | {case} | `{method}` | {mmap} | {tf} | "
             f"{tf_rss} | {winner} | {lag} |"
         )
-    if len(rows) > max_rows:
+    if len(rows) > len(shown):
         lines.append("")
         lines.append(
-            f"_…and {len(rows) - max_rows} more rows in `torchfits_deficits.csv`._"
+            f"_…and {len(rows) - len(shown)} more rows in `torchfits_deficits.csv`._"
         )
     lines.append("")
     return "\n".join(lines)

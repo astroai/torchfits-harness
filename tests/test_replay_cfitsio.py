@@ -10,8 +10,8 @@ Sources (CFITSIO 4.x test suite):
 
 These are semantic ports, not C wrappers: each case builds the CFITSIO fixture
 with astropy and asserts that torchfits answers the same as CFITSIO's own
-binding. Cases CFITSIO covers that torchfits intentionally does not (random
-groups, A3DTABLE) stay in ``docs/parity.md`` as Unsupported.
+binding. Random groups and A3DTABLE are not replayed here; torchfits'
+format-coverage table (docs/compatibility.md there) records their support.
 """
 
 from __future__ import annotations

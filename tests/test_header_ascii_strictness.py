@@ -24,10 +24,17 @@ from astropy.io import fits  # noqa: E402
 LAMBDA = "\u03bb"  # two UTF-8 bytes: 0xCE 0xBB
 
 
-def _assert_ascii_rejected(exc_info):
-    """The reason must survive the public wrapper's ``from e`` chaining."""
+def _assert_ascii_rejected(exc_info, *, keyword: bool = False):
+    """The reason must survive the public wrapper's ``from e`` chaining.
+
+    A non-ASCII *keyword* is refused by the keyword-syntax check (torchfits
+    1.4: "not a valid FITS keyword", naming the allowed characters and the
+    HIERARCH form) before any value is looked at.
+    """
     cause = exc_info.value.__cause__
     message = f"{exc_info.value} {cause}"
+    if keyword and "not a valid FITS keyword" in message:
+        return
     assert "printable ASCII" in message, message
 
 
@@ -46,7 +53,7 @@ def test_non_ascii_image_header_is_rejected(tmp_path, header):
     path = tmp_path / "hdr.fits"
     with pytest.raises(Exception) as exc_info:
         torchfits.write(path, torch.zeros(2, 2), header=header, overwrite=True)
-    _assert_ascii_rejected(exc_info)
+    _assert_ascii_rejected(exc_info, keyword=f"{LAMBDA}KEY" in header)
     assert not path.exists(), "a rejected write must not leave a partial file"
 
 
