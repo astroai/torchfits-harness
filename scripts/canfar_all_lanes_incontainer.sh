@@ -32,7 +32,7 @@
 #   TORCHFITS_SWEEP_THREADS  thread-sweep: its values (0: unset)  [1,2,4,8,0]
 #   TORCHFITS_SWEEP_REPEATS  thread-sweep: passes over the values  [1]
 #   TORCHFITS_SWEEP_BUDGET   thread-sweep: seconds per case and value [6]
-#   TORCHFITS_EXTRA_SUBJECTS thread-sweep, probe-where/keep/cutout/arc: more NAME:SPEC subjects, comma-separated  [unset]
+#   TORCHFITS_EXTRA_SUBJECTS thread-sweep, probe-where/keep/cutout/arc/table: more NAME:SPEC subjects, comma-separated  [unset]
 set -uo pipefail
 
 : "${TORCHFITS_HARNESS_RUN_ID:=lanes_$(date -u +%Y%m%d_%H%M%S)}"
@@ -711,6 +711,27 @@ lane_probe_arc() {
       --out "${out}/probe.jsonl" ${arms[@]+"${arms[@]}"} || rc=1
   done
   return "$rc"
+}
+
+# probe-table: the scorecard's full table read (table_large_read, 200k rows x
+# 8 columns) per call, with its page faults, in fresh processes under four
+# glibc allocator settings (scripts/probe_table.py), for the installed
+# subject and every TORCHFITS_EXTRA_SUBJECTS build. Records the host's
+# transparent hugepage settings and glibc (not in "all").
+lane_probe_table() {
+  local out="${RUN_DIR}/probe-table" spec subjects=(--subject "candidate=${ENV_PY}")
+  mkdir -p "$out" || return 1
+  resolve_extra_subjects || return 1
+  for spec in ${EXTRA_SUBJECTS[@]+"${EXTRA_SUBJECTS[@]}"}; do
+    local venv="${out}/venv-${spec%%=*}"
+    "$ENV_PY" -m venv --system-site-packages "$venv" || return 1
+    "${venv}/bin/python" -m pip install --quiet --no-deps --force-reinstall "${spec#*=}" \
+      > "${LOG_DIR}/probe-table-subject-${spec%%=*}.log" 2>&1 || return 1
+    subject_from_venv "$venv" || return 1
+    subjects+=(--subject "${spec%%=*}=${venv}/bin/python")
+  done
+  "$ENV_PY" scripts/probe_table.py "${subjects[@]}" \
+    --fixtures-dir "${SCRATCH}/probe-table-fixtures" --out "${out}/probe.jsonl"
 }
 
 lane_scorecard() {
