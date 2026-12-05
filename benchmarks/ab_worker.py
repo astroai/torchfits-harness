@@ -8,7 +8,9 @@ it over stdin/stdout with one JSON object per line:
 - ``{"op": "prepare", "case": id, "lib": name, "warmup": n}`` -> build the
   call, run ``n`` untimed warmup calls, reply with a per-call estimate
 - ``{"op": "time", "case": id, "lib": name, "n": k}`` -> ``k`` timed calls
-  (and, when the call has a ``metrics`` hook, one metrics dict per call)
+  (and, when the call has a ``metrics`` hook, one metrics dict per call;
+  with ``TFH_AB_RUSAGE=1``, each call's minor and major page faults too,
+  read with getrusage outside the timed interval)
 
 A factory that raises ``SkipArm`` gets ``{"ok": false, "skip": reason}``.
 - ``{"op": "quit"}``
@@ -76,8 +78,16 @@ def _versions(libs: list[str]) -> dict[str, Any]:
     return out
 
 
+def _faults() -> tuple[int, int]:
+    import resource
+
+    r = resource.getrusage(resource.RUSAGE_SELF)
+    return r.ru_minflt, r.ru_majflt
+
+
 def main() -> int:
     fixtures = Path(sys.argv[1])
+    rusage = os.environ.get("TFH_AB_RUSAGE", "").strip() == "1"
     libs = sys.argv[2].split(",") if len(sys.argv) > 2 else ["torchfits"]
     proto = sys.stdout
     sys.stdout = sys.stderr
@@ -140,11 +150,16 @@ def main() -> int:
                     for _ in range(max(1, int(req["n"]))):
                         if before is not None:
                             before()
+                        f0 = _faults() if rusage else None
                         t0 = time.perf_counter()
                         fn()
                         samples.append(time.perf_counter() - t0)
-                        if probe is not None:
-                            metrics.append(probe())
+                        m = probe() if probe is not None else {}
+                        if f0 is not None:
+                            f1 = _faults()
+                            m = {**m, "minflt": f1[0] - f0[0], "majflt": f1[1] - f0[1]}
+                        if m:
+                            metrics.append(m)
                 finally:
                     gc.enable()
                 out: dict[str, Any] = {"ok": True, "samples": samples}

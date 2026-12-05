@@ -734,6 +734,47 @@ lane_probe_table() {
     --fixtures-dir "${SCRATCH}/probe-table-fixtures" --out "${out}/probe.jsonl"
 }
 
+# probe-solo: the candidate's table reads run at two speeds on CANFAR hosts
+# (table_large_read 1.1-1.3 ms, or 2.3-2.6 in every scorecard session of
+# 1.4.0rc4 rc4r7/rc4r8, never on GitHub or macOS). Is the slow mode the
+# candidate's own process history, or 1.3.3 running beside it? The standard
+# suite (TORCHFITS_SWEEP_BUDGET s per case, the scorecard's eight rounds) for
+# the candidate alone, the release alone, then both, TORCHFITS_SWEEP_REPEATS
+# passes, with every call's page faults (TFH_AB_RUSAGE=1: metrics.csv) and
+# the cgroup's cpu.stat around each run.
+lane_probe_solo() {
+  local out="${RUN_DIR}/probe-solo" r who rc=0
+  local release="release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}"
+  mkdir -p "$out" || return 1
+  for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-2}; r++)); do
+    for who in candidate release both; do
+      local subjects=(--subject candidate=installed)
+      [[ "$who" == release ]] && subjects=(--subject "$release")
+      [[ "$who" == both ]] && subjects+=(--subject "$release")
+      echo "${who} repeat=${r} before $(tr '\n' ' ' < /sys/fs/cgroup/cpu.stat 2>/dev/null)" >> "${out}/cpu_stat.log"
+      TFH_AB_RUSAGE=1 "$ENV_PY" benchmarks/bench_ab.py --suite standard \
+        --case-budget "${TORCHFITS_SWEEP_BUDGET:-8}" --min-rounds 8 \
+        ${TORCHFITS_SWEEP_FILTER:+--filter "$TORCHFITS_SWEEP_FILTER"} \
+        "${subjects[@]}" --run-id "${who}_r${r}" --output-dir "$out" || rc=1
+      echo "${who} repeat=${r} after $(tr '\n' ' ' < /sys/fs/cgroup/cpu.stat 2>/dev/null)" >> "${out}/cpu_stat.log"
+    done
+  done
+  return "$rc"
+}
+
+# probe-range: a cold partial read of a large public S3 HDU (pub_read_cold:
+# 75 MB of a 224 MB HST file) per range-fetch setting, in fresh processes with
+# fresh caches (scripts/probe_range.py), TORCHFITS_SWEEP_REPEATS passes. Runs
+# in the remote env (obstore) with the subject installed there.
+lane_probe_range() {
+  local out="${RUN_DIR}/probe-range"
+  mkdir -p "$out" "${SCRATCH}/tfh-tmp" || return 1
+  pixi install -e remote > "${LOG_DIR}/probe-range-env.log" 2>&1 || return 1
+  pixi run -e remote subject "$WHEEL_SPEC" >> "${LOG_DIR}/probe-range-env.log" 2>&1 || return 1
+  TMPDIR="${SCRATCH}/tfh-tmp" pixi run -e remote python scripts/probe_range.py \
+    --repeats "${TORCHFITS_SWEEP_REPEATS:-4}" --out "${out}/probe.jsonl"
+}
+
 lane_scorecard() {
   if [[ ! -f "$SESSION_FLOOR" ]]; then
     echo "FAIL: no session noise floor at ${SESSION_FLOOR}; run the noise-floor lane first"
