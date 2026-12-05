@@ -32,7 +32,7 @@
 #   TORCHFITS_SWEEP_THREADS  thread-sweep: its values (0: unset)  [1,2,4,8,0]
 #   TORCHFITS_SWEEP_REPEATS  thread-sweep: passes over the values  [1]
 #   TORCHFITS_SWEEP_BUDGET   thread-sweep: seconds per case and value [6]
-#   TORCHFITS_EXTRA_SUBJECTS thread-sweep, probe-where/keep/cutout: more NAME:SPEC subjects, comma-separated  [unset]
+#   TORCHFITS_EXTRA_SUBJECTS thread-sweep, probe-where/keep/cutout/arc: more NAME:SPEC subjects, comma-separated  [unset]
 set -uo pipefail
 
 : "${TORCHFITS_HARNESS_RUN_ID:=lanes_$(date -u +%Y%m%d_%H%M%S)}"
@@ -676,6 +676,40 @@ lane_probe_cutout() {
   else
     echo "no strace in the image" > "${out}/strace-none.txt"
   fi
+  return "$rc"
+}
+
+# probe-arc: cutouts from a 1.6 GB float32 mosaic on /arc (CephFS) and on
+# /scratch, cold (the file's pages dropped from the page cache) and warm, by
+# torchfits.read_subset, open_subset_reader, fitsio, astropy and plain preads
+# (scripts/probe_arc.py). The installed subject and the peers and preads
+# run under the lane's env; every TORCHFITS_EXTRA_SUBJECTS build runs the two
+# torchfits arms. The mosaic stays in TFH_ARC_PROBE_DIR for the next run.
+#   TFH_ARC_PROBE_DIR   [/arc/projects/astroai/tfh-bench/arcprobe]
+lane_probe_arc() {
+  local out="${RUN_DIR}/probe-arc" i spec rc=0
+  local arc="${TFH_ARC_PROBE_DIR:-/arc/projects/astroai/tfh-bench/arcprobe}"
+  local scratch="${SCRATCH}/arcprobe"
+  local pythons=("$ENV_PY") labels=(candidate)
+  mkdir -p "$out" "$arc" "$scratch" || return 1
+  { uname -r; grep -E ' /arc| /scratch' /proc/mounts; stat -f -c '%n %T' "$arc" "$scratch"
+    df -h "$arc" "$scratch"; } > "${out}/host.txt" 2>&1
+  resolve_extra_subjects || return 1
+  for spec in ${EXTRA_SUBJECTS[@]+"${EXTRA_SUBJECTS[@]}"}; do
+    local venv="${out}/venv-${spec%%=*}"
+    "$ENV_PY" -m venv --system-site-packages "$venv" || return 1
+    "${venv}/bin/python" -m pip install --quiet --no-deps --force-reinstall "${spec#*=}" \
+      > "${LOG_DIR}/probe-arc-subject-${spec%%=*}.log" 2>&1 || return 1
+    subject_from_venv "$venv" || return 1
+    pythons+=("${venv}/bin/python")
+    labels+=("${spec%%=*}")
+  done
+  for i in "${!pythons[@]}"; do
+    local arms=()
+    [[ $i -eq 0 ]] || arms=(--arms tf_once,tf_reader)
+    "${pythons[$i]}" scripts/probe_arc.py --dirs "${arc},${scratch}" --label "${labels[$i]}" \
+      --out "${out}/probe.jsonl" ${arms[@]+"${arms[@]}"} || rc=1
+  done
   return "$rc"
 }
 
