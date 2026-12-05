@@ -56,6 +56,14 @@ POLL="${TORCHFITS_ALL_POLL_SECS:-30}"
 VOS_BASE="${TORCHFITS_VOS_BASE:-vos:sfabbro/torchfits-harness-lanes}"
 RUN_ID="${TORCHFITS_ALL_RUN_ID:-lanes_$(date -u +%Y%m%d_%H%M%S)}"
 
+# The platform drops an --env value that contains '=' without a word (a
+# torchfits==1.3.3 subject vanished from a probe run): refuse it here.
+if [[ "${TORCHFITS_EXTRA_SUBJECTS:-}" == *=* ]]; then
+  echo "FAIL: TORCHFITS_EXTRA_SUBJECTS contains '=', which the platform drops;" \
+    "write NAME:SPEC with a spec free of '=' (torchfits<1.3.4, a wheel URL, git+URL@REF)" >&2
+  exit 2
+fi
+
 if [[ -n "$COLLECT_DIR" ]]; then
   OUT="$(cd "$COLLECT_DIR" && pwd)"
   # The local directory is canfar_<run id>; the sessions publish under <run id>.
