@@ -245,7 +245,7 @@ def test_extended_syntax_path_keeps_its_caches(tmp_path):
     first_meta = image_meta.get_image_meta(filtered, 0)
 
     warmed = [
-        ("header_cards_cache", caches.header_cards_cache),
+        ("header_cache", caches.header_cache),
         ("auto_hdu_cache", caches.auto_hdu_cache),
         ("image_meta_cache", caches.image_meta_cache),
     ]
@@ -281,9 +281,7 @@ def test_extended_syntax_path_keeps_its_caches(tmp_path):
 _SIGNATURE_CACHES = frozenset(
     {
         "image_meta_cache",
-        "cold_nommap_cache",
-        "auto_mmap_cache",
-        "header_cards_cache",
+        "header_cache",
         "auto_hdu_cache",
     }
 )
@@ -391,7 +389,7 @@ def test_signature_validated_reads_all_go_through_one_helper():
 def test_image_meta_cache_rotates_on_replacement(tmp_path):
     """``image_meta_cache`` must not serve a replaced file's shape (R2-059).
 
-    The three caches this file rotates -- data, header cards, autodetect --
+    The three caches this file rotates -- data, header, autodetect --
     were covered; ``image_meta_cache`` was not, and nothing else covered it
     either: bypassing its signature check left 296 tests green across the
     image/meta/read selections. ``(7, 5)`` is the NAXIS1/NAXIS2 order of a

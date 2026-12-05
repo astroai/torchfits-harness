@@ -129,10 +129,17 @@ def test_garbage_tail_is_tolerated(three_hdu_file, tmp_path):
 
 def test_data_truncated_scan_reports_full_count(three_hdu_file, tmp_path):
     """Cut mid-DATA of the last HDU: its header is whole, so the scan count is
-    honest (3). Truncation surfaces at read time, not as an HDU-count lie."""
+    honest (3). Truncation surfaces at read time, not as an HDU-count lie.
+
+    The last HDU holds 18 bytes of pixels (3x3 int16), so the cut is 10 bytes
+    in: a cut past byte 18 removes only block padding, and from 1.4.0rc4 a
+    read without mmap preads exactly the pixel bytes and returns them whole.
+    """
     with astropy_fits.open(str(three_hdu_file)) as hdul:
         data_off = int(hdul[2]._data_offset)
-    cut = _cut(three_hdu_file, tmp_path / "trunc_data.fits", data_off + 50)
+        data_bytes = hdul[2].data.nbytes
+    assert data_bytes > 10, "the cut must land inside the pixel data"
+    cut = _cut(three_hdu_file, tmp_path / "trunc_data.fits", data_off + 10)
     assert torchfits.read_num_hdus(cut) == 3
     with pytest.raises(RuntimeError):
         torchfits.read_tensor(cut, hdu=2, mmap=False)
