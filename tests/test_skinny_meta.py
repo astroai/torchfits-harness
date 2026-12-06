@@ -137,10 +137,13 @@ def test_missing_hdu_does_not_blame_the_header_fast_path(tmp_path):
     path = str(_write_sample(tmp_path))
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        # A positive but out-of-range index is a file-level failure, not an
-        # argument error; read_header documents it as OSError.
-        with pytest.raises(OSError):
+        # A positive but out-of-range index raises torchfits.HDUNotFoundError
+        # since 1.3.2 (torchfits fe23b6e, 151225d; changelog 1.3.2rc1
+        # "Exceptions"), not the route-specific OSError of 1.3.0.
+        with pytest.raises(torchfits.HDUNotFoundError) as excinfo:
             torchfits.read_header(path, hdu=99)
+    assert excinfo.value.hdu == 99
+    assert excinfo.value.n_hdus == torchfits.read_num_hdus(path)
     assert not [w for w in caught if issubclass(w.category, RuntimeWarning)], (
         f"unexpected fast-path warning: {[str(w.message) for w in caught]}"
     )

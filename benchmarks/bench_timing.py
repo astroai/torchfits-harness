@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import os
 import threading
 import time
 from typing import Any, Callable
@@ -89,6 +90,45 @@ class _RssPeakSampler:
         return self._peak
 
 
+def adaptive_settings() -> tuple[float, float, int] | None:
+    """Return ``(ci_target, budget_s, max_runs)`` when adaptive timing is on.
+
+    ``TORCHFITS_BENCH_CI_TARGET`` (relative 95 % CI half-width of the median,
+    e.g. ``0.03``) turns it on: ``runs`` becomes a minimum and sampling goes on
+    in interleaved rounds until every method's CI is narrower than the target,
+    ``TORCHFITS_BENCH_CASE_BUDGET_S`` (default 2 s) of timed calls is spent, or
+    ``TORCHFITS_BENCH_MAX_RUNS`` (default 200) rounds have run.
+    ``bench_all.py --ci-target`` sets these for every domain it runs.
+    """
+    raw = os.environ.get("TORCHFITS_BENCH_CI_TARGET", "").strip()
+    if not raw:
+        return None
+    try:
+        target = float(raw)
+        budget = float(os.environ.get("TORCHFITS_BENCH_CASE_BUDGET_S", "2") or 2)
+        max_runs = int(os.environ.get("TORCHFITS_BENCH_MAX_RUNS", "200") or 200)
+    except ValueError:
+        return None
+    if target <= 0:
+        return None
+    return target, budget, max_runs
+
+
+def _keep_sampling(
+    samples: dict[str, list[float]], done_runs: int, spent_s: float
+) -> bool:
+    settings = adaptive_settings()
+    if settings is None:
+        return False
+    target, budget, max_runs = settings
+    if done_runs >= max_runs or spent_s >= budget:
+        return False
+    from benchmarks.bench_stats import converged
+
+    live = {k: v for k, v in samples.items() if v}
+    return bool(live) and not converged(live, ci_target=target)
+
+
 def _auto_sync_device(fn: Callable[[], Any]) -> str | None:
     """Best-effort device detection so GPU work is never timed un-synced."""
     try:
@@ -114,6 +154,7 @@ def time_median(
 
     ``sync_device='auto'`` (default) detects CUDA/MPS and synchronizes after
     every call; async GPU tails therefore cannot escape timing (M16).
+    Under adaptive timing (:func:`adaptive_settings`) ``runs`` is a minimum.
     """
     if sync_device == "auto":
         sync_device = _auto_sync_device(fn)
@@ -139,7 +180,9 @@ def time_median(
             return None, None, None, str(exc)
 
     times: list[float] = []
-    for _ in range(max(1, runs)):
+    done = 0
+    while done < max(1, runs) or _keep_sampling({"fn": times}, done, sum(times)):
+        done += 1
         gc.collect()
         _cuda_reset()
         # Time without RSS sampler — background sampling woke mid-CFITSIO and
@@ -182,6 +225,7 @@ def time_medians_interleaved(
 
     ``sync_device='auto'`` synchronizes CUDA/MPS after every call; the
     interleaving shuffle uses a fixed seed so runs are reproducible (M16).
+    Under adaptive timing (:func:`adaptive_settings`) ``runs`` is a minimum.
     ``samples_out``, when given, receives every timed sample per method for
     callers that report a spread as well as the median.
     """
@@ -218,7 +262,13 @@ def time_medians_interleaved(
                 break
 
     gc.collect()
-    for _ in range(max(1, runs)):
+    done = 0
+    while done < max(1, runs) or _keep_sampling(
+        {n: samples[n] for n in names if errors[n] is None},
+        done,
+        sum(sum(v) for v in samples.values()),
+    ):
+        done += 1
         order = names[:]
         rng.shuffle(order)
         for name in order:

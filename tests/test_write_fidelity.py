@@ -574,11 +574,16 @@ def test_compressed_uint16_roundtrip_exact(tmp_path):
 def test_compressed_int64_rejected_not_silently_lossy(tmp_path, algo):
     """64-bit integer compression is outside CFITSIO's algorithm support
     (astropy's RICE_1 silently narrows to 32 bits; gzip is limited to
-    smaller tiles). Writing must raise instead of corrupting."""
+    smaller tiles). Writing must raise instead of corrupting.
+
+    torchfits 1.3.2 (04228f2) refuses it up front with ValueError on every
+    compress= route instead of failing mid-write in CFITSIO (status 413).
+    """
     data = torch.arange(64, dtype=torch.int64).reshape(8, 8)
-    path = str(tmp_path / f"c64_{algo}.fits")
-    with pytest.raises(RuntimeError):
-        torchfits.write(path, data, overwrite=True, compress=algo)
+    path = tmp_path / f"c64_{algo}.fits"
+    with pytest.raises(ValueError, match="64-bit integer"):
+        torchfits.write(str(path), data, overwrite=True, compress=algo)
+    assert list(tmp_path.iterdir()) == [], "a file was written anyway"
 
 
 def test_compressed_uint32_roundtrip_exact(tmp_path):

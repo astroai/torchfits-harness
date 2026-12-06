@@ -14,9 +14,10 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
+import torchfits
 from torchfits import http_util
-from torchfits._io_engine.http_subset import HttpRangeUnsupported, read_subset_http
 from torchfits.vos_uri import is_vos_path, normalize_vos_uri
+from torchfits_harness import subject_at_least
 
 
 @pytest.fixture
@@ -34,6 +35,15 @@ class _CountingHandler(BaseHTTPRequestHandler):
     transferred: int = 0
     last_range: str | None = None
     last_auth: str | None = None
+    # A strong ETag and Last-Modified. torchfits 1.4 reads a URL partially
+    # only when it can validate the cached ranges; without them it downloads
+    # the whole file (release notes, "Remote reads and caches").
+    validators: bool = False
+
+    def _send_validators(self) -> None:
+        if self.validators:
+            self.send_header("ETag", '"fixture-v1"')
+            self.send_header("Last-Modified", "Wed, 01 Jan 2025 00:00:00 GMT")
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A003
         return
@@ -61,6 +71,7 @@ class _CountingHandler(BaseHTTPRequestHandler):
             self.send_response(206)
             self.send_header("Content-Range", f"bytes {start}-{end}/{len(body)}")
             self.send_header("Accept-Ranges", "bytes")
+            self._send_validators()
             self.send_header("Content-Length", str(len(chunk)))
             self.end_headers()
             self.wfile.write(chunk)
@@ -68,6 +79,7 @@ class _CountingHandler(BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.send_header("Accept-Ranges", "bytes")
+        self._send_validators()
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -91,6 +103,7 @@ def http_fits_server(tmp_path, allow_loopback):
     Handler.last_auth = None
     Handler.redirected_from = None
     Handler.require_auth = None
+    Handler.validators = True
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -324,6 +337,12 @@ def test_range_ignored_falls_back_to_full_cache(tmp_path, allow_loopback, monkey
         server.shutdown()
 
 
+@pytest.mark.skipif(
+    subject_at_least("1.4.0"),
+    reason="torchfits 1.3.x only: substitutes torchfits.data.remote.http_open, "
+    "which 1.4.0 replaced with pooled sources; "
+    "test_download_resume_continues_an_interrupted_transfer covers 1.4.0+",
+)
 def test_download_resume_appends_partial(tmp_path, allow_loopback, monkeypatch):
     path = tmp_path / "img.fits"
     fits.PrimaryHDU(np.ones((2, 2), dtype=np.float32)).writeto(
@@ -397,6 +416,12 @@ def test_http_read_range_rejects_wrong_content_range(monkeypatch):
         http_util.http_read_range("https://example.test/data.fits", 10, 13)
 
 
+@pytest.mark.skipif(
+    subject_at_least("1.4.0"),
+    reason="torchfits 1.3.x only: substitutes torchfits.data.remote.http_open, "
+    "which 1.4.0 replaced with pooled sources; "
+    "test_download_never_publishes_a_truncated_body covers 1.4.0+",
+)
 def test_download_resume_rejects_incomplete_206(tmp_path, monkeypatch):
     from torchfits.data.remote import cache_path_for_url, resolve_local_path
 
@@ -439,6 +464,54 @@ def test_download_resume_rejects_incomplete_206(tmp_path, monkeypatch):
             resolve_local_path(url, cache_dir=cache)
     assert not dest.exists()
     assert partial.read_bytes() == b"a" * 10 + b"b" * 10
+
+
+requires_14 = pytest.mark.skipif(
+    not subject_at_least("1.4.0"),
+    reason="torchfits 1.4.0 behaviour: in-call fetch retries that resume a "
+    "partial transfer (release notes, 'Remote cache')",
+)
+
+
+@requires_14
+def test_download_resume_continues_an_interrupted_transfer(tmp_path, fits_http):
+    """A transfer dropped mid-body resumes where it stopped (Range from the
+    received byte count), and the cached copy is the exact body."""
+    from torchfits.data.remote import resolve_local_path
+
+    data = np.arange(512 * 512, dtype=np.float32).reshape(512, 512)
+    src = tmp_path / "big.fits"
+    fits.PrimaryHDU(data).writeto(str(src))
+    body = src.read_bytes()
+    server = fits_http({"/big.fits": body})
+    server.cut["/big.fits"] = [400_000]
+
+    local = resolve_local_path(server.url("big.fits"), cache_dir=tmp_path / "cache")
+
+    assert Path(local).read_bytes() == body
+    gets = server.gets("/big.fits")
+    assert len(gets) == 2, gets
+    assert gets[0][2] in (None, "bytes=0-"), gets
+    assert gets[1][2] == "bytes=400000-", gets
+    assert server.bytes_sent == len(body)
+
+
+@requires_14
+def test_download_never_publishes_a_truncated_body(tmp_path, fits_http, monkeypatch):
+    """A body that never arrives whole raises and leaves no cached copy."""
+    from torchfits.data.remote import cache_path_for_url, resolve_local_path
+
+    monkeypatch.setenv("TORCHFITS_FETCH_RETRIES", "1")
+    body = _fits_body(20_000)
+    server = fits_http({"/short.fits": body})
+    server.cut["/short.fits"] = [3000] * 10
+    url = server.url("short.fits")
+    cache = tmp_path / "cache"
+
+    with pytest.raises(OSError):
+        resolve_local_path(url, cache_dir=cache)
+    assert not cache_path_for_url(url, cache_dir=cache).exists()
+    assert len(server.gets("/short.fits")) >= 2  # it did retry
 
 
 def _fits_body(n_data: int, fill: bytes = b"\x2a") -> bytes:
@@ -661,7 +734,7 @@ def test_http_range_walks_past_large_vla_heap(tmp_path, allow_loopback) -> None:
     try:
         with fits.open(str(path)) as hdul:
             expected = hdul["TARGET"].data[:, 1:3]
-        out = read_subset_http(url, "TARGET", 1, 0, 3, 2)
+        out = torchfits.read_subset(url, "TARGET", 1, 0, 3, 2)
         assert np.allclose(out.numpy(), expected[:2])
     finally:
         server.shutdown()
@@ -681,10 +754,8 @@ def test_http_range_walks_past_compressed_image(tmp_path, allow_loopback) -> Non
 
     server, url = _serve_fits_bytes(path.read_bytes())
     try:
-        out = read_subset_http(url, "TARGET", 1, 0, 3, 2)
+        out = torchfits.read_subset(url, "TARGET", 1, 0, 3, 2)
         assert out[0].tolist() == [101.0, 102.0]
-    except HttpRangeUnsupported:
-        pytest.fail("compressed-image walk desynced offsets")
     finally:
         server.shutdown()
 

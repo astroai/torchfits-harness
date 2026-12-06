@@ -61,27 +61,46 @@ use_pinned_pixi
 pixi install
 
 # The subject is a torchfits wheel. This checkout does not vendor CFITSIO.
+# pip changes the installed env below (CUDA torch, the subject wheel), so
+# every command after pixi install runs --as-is: a plain pixi run may
+# re-sync the env to the lock and undo them.
 if [[ "${TORCHFITS_BENCH_MODE}" != "exhaustive-cpu" ]]; then
-  pixi run python -m pip install --no-cache-dir --force-reinstall \
+  pixi run --as-is python -m pip install --no-cache-dir --force-reinstall \
     "torch>=2.14,<2.15" \
     --index-url "https://download.pytorch.org/whl/${TORCHFITS_BENCH_CU_FLAVOR:-cu130}"
 fi
 if [[ -n "${TORCHFITS_WHEEL:-}" ]]; then
-  pixi run python -m pip install --no-cache-dir --force-reinstall --no-deps "${TORCHFITS_WHEEL}"
+  pixi run --as-is python -m pip install --no-cache-dir --force-reinstall --no-deps "${TORCHFITS_WHEEL}"
 else
-  pixi run python -m pip install --no-cache-dir --no-deps torchfits
+  pixi run --as-is python -m pip install --no-cache-dir --no-deps torchfits
 fi
-pixi run dev
-pixi run python -c "import torch, torchfits; print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), 'torchfits', torchfits.__version__)"
+pixi run --as-is dev
+pixi run --as-is python -c "import torch, torchfits; print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), 'torchfits', torchfits.__version__)"
 
+# Persistent on-cluster archive under /arc (survives session delete; scratch does not).
+if [[ -z "${TORCHFITS_ARC_DEST:-}" ]]; then
+  if [[ -n "${USER:-}" && -d "/arc/home/${USER}" ]]; then
+    TORCHFITS_ARC_DEST="/arc/home/${USER}/torchfits-gpu-bench/${TORCHFITS_BENCH_RUN_ID}"
+  elif [[ -n "${HOME:-}" && -d "${HOME}" && "${HOME}" == /arc/* ]]; then
+    TORCHFITS_ARC_DEST="${HOME}/torchfits-gpu-bench/${TORCHFITS_BENCH_RUN_ID}"
+  fi
+fi
+
+MODE_RC=0
 case "${TORCHFITS_BENCH_MODE}" in
+  pack)
+    # Every GPU workload in this one session (scripts/canfar_gpu_pack.sh). It
+    # archives each step as it ends; a failed step still archives the rest.
+    bash scripts/canfar_gpu_pack.sh "benchmarks_results/${TORCHFITS_BENCH_RUN_ID}" \
+      "${TORCHFITS_ARC_DEST:-}" || MODE_RC=$?
+    ;;
   exhaustive-cpu)
     export TORCH_NUM_THREADS="${TORCH_NUM_THREADS:-8}"
     export OMP_NUM_THREADS="${OMP_NUM_THREADS:-8}"
     export MKL_NUM_THREADS="${MKL_NUM_THREADS:-8}"
     export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-8}"
     echo "exhaustive-cpu threads: TORCH=${TORCH_NUM_THREADS}"
-    pixi run python benchmarks/bench_all.py \
+    pixi run --as-is python benchmarks/bench_all.py \
       --profile lab \
       --suite release \
       --mmap-matrix \
@@ -91,16 +110,16 @@ case "${TORCHFITS_BENCH_MODE}" in
     ;;
   smoke)
     mkdir -p benchmarks_results
-    pixi run python -m pytest tests/test_scale_on_device.py -q
-    pixi run python benchmarks/bench_gpu_transports.py \
+    pixi run --as-is python -m pytest tests/test_scale_on_device.py -q
+    pixi run --as-is python benchmarks/bench_gpu_transports.py \
       --run-id "${TORCHFITS_BENCH_RUN_ID}" \
       --output "benchmarks_results/${TORCHFITS_BENCH_RUN_ID}/gpu_transports.csv"
     ;;
   release-gate)
-    pixi run test
+    pixi run --as-is test
     ;;
   exhaustive)
-    pixi run python benchmarks/bench_all.py \
+    pixi run --as-is python benchmarks/bench_all.py \
       --profile lab \
       --suite release \
       --mmap-matrix \
@@ -121,14 +140,6 @@ VOS_URI=""
 if [[ -d "${BENCH_OUT}" ]]; then
   cp -a "${BENCH_OUT}" "${RUN_DIR}/benchmarks_results"
 
-  # Persistent on-cluster archive under /arc (survives session delete; scratch does not).
-  if [[ -z "${TORCHFITS_ARC_DEST:-}" ]]; then
-    if [[ -n "${USER:-}" && -d "/arc/home/${USER}" ]]; then
-      TORCHFITS_ARC_DEST="/arc/home/${USER}/torchfits-gpu-bench/${TORCHFITS_BENCH_RUN_ID}"
-    elif [[ -n "${HOME:-}" && -d "${HOME}" && "${HOME}" == /arc/* ]]; then
-      TORCHFITS_ARC_DEST="${HOME}/torchfits-gpu-bench/${TORCHFITS_BENCH_RUN_ID}"
-    fi
-  fi
   if [[ -n "${TORCHFITS_ARC_DEST:-}" ]]; then
     echo "archiving bench CSVs to ${TORCHFITS_ARC_DEST}"
     mkdir -p "$(dirname "${TORCHFITS_ARC_DEST}")"
@@ -181,3 +192,4 @@ if [[ -d "${BENCH_OUT}" && "${PERSISTED}" -ne 1 ]]; then
 fi
 
 echo "=== done; scratch=${RUN_DIR} arc=${ARC_URI:-none} vos=${VOS_URI:-none} ==="
+exit "${MODE_RC}"

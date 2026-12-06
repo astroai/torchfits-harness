@@ -445,12 +445,43 @@ def test_hdulist_write_same_path_does_not_corrupt(tmp_path: Path) -> None:
     assert not torch.isnan(got).any()
 
 
-def test_http_is_scaled_treats_blank() -> None:
-    from torchfits._io_engine.http_subset import _is_scaled
+def test_http_is_scaled_treats_blank(tmp_path: Path, fits_http) -> None:
+    """Over HTTP, identity BSCALE/BZERO with BLANK is still a scaled image.
 
-    assert _is_scaled({"BITPIX": 16, "BSCALE": 1.0, "BZERO": 0.0, "BLANK": -32767})
-    assert not _is_scaled({"BITPIX": 16, "BSCALE": 1.0, "BZERO": 0.0})
-    assert _is_scaled({"BITPIX": 16, "BSCALE": 0.01, "BZERO": 0.0})
+    torchfits 1.3 pinned this in a private helper (``http_subset._is_scaled``)
+    that 1.4.0 removed with its module; the public contract is the remote
+    cutout: a BLANK image comes back float with NaN at the sentinel, an
+    unscaled one keeps its integer dtype, a real BSCALE is applied -- each
+    exactly as the local reader returns it.
+    """
+    from astropy.io import fits as afits
+
+    raw = np.arange(16, dtype=np.int16).reshape(4, 4)
+    raw[0, 0] = -32767
+    cases = {
+        "blank": {"BSCALE": 1.0, "BZERO": 0.0, "BLANK": -32767},
+        "identity": {"BSCALE": 1.0, "BZERO": 0.0},
+        "scaled": {"BSCALE": 0.01, "BZERO": 0.0},
+    }
+    files = {}
+    for name, cards in cases.items():
+        hdu = afits.PrimaryHDU(raw.copy(), do_not_scale_image_data=True)
+        for key, value in cards.items():
+            hdu.header[key] = value
+        hdu.writeto(str(tmp_path / f"{name}.fits"))
+        files[f"/{name}.fits"] = (tmp_path / f"{name}.fits").read_bytes()
+    server = fits_http(files)
+
+    got = {}
+    for name in cases:
+        local = torchfits.read_subset(str(tmp_path / f"{name}.fits"), 0, 0, 0, 3, 2)
+        remote = torchfits.read_subset(server.url(f"{name}.fits"), 0, 0, 0, 3, 2)
+        assert remote.dtype == local.dtype, name
+        torch.testing.assert_close(remote, local, equal_nan=True, rtol=0, atol=0)
+        got[name] = remote
+    assert got["blank"].is_floating_point() and bool(torch.isnan(got["blank"][0, 0]))
+    assert got["identity"].dtype == torch.int16
+    assert float(got["scaled"][0, 1]) == pytest.approx(0.01)
 
 
 def test_integer_blank_raw_scale_keeps_sentinel(tmp_path: Path) -> None:

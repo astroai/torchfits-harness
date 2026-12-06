@@ -13,6 +13,7 @@ stronger question and lives in ``scripts/coverage_report.py``.
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import json
 import re
@@ -29,6 +30,12 @@ TESTS_DIR = ROOT / "tests"
 
 # Attributes that carry no behavioural promise of their own.
 _IGNORED_ATTRS = {"__all__", "__version__", "__author__", "__doc__"}
+
+# Public namespaces torchfits documents (its API page, "Package Namespaces")
+# but does not list in the root ``__all__``: ``import torchfits`` alone does
+# not load them, so they are imported by name. A release without one is
+# skipped.
+_EXTRA_NAMESPACES = ("staging",)
 
 
 @dataclass(frozen=True, order=True)
@@ -88,6 +95,11 @@ def collect() -> list[Entry]:
     modules: dict[str, ModuleType] = {"torchfits": torchfits}
     for name, module in _submodules(torchfits).items():
         modules[f"torchfits.{name}"] = module
+    for name in _EXTRA_NAMESPACES:
+        try:
+            modules[f"torchfits.{name}"] = importlib.import_module(f"torchfits.{name}")
+        except ImportError:
+            continue
 
     for module_name, module in modules.items():
         for name in _public_names(module):
@@ -141,9 +153,14 @@ def _test_sources() -> dict[Path, str]:
 def exercised(entries: list[Entry]) -> dict[Entry, list[str]]:
     """Map each entry to the test files whose source mentions it.
 
-    A dotted path is matched on its last segment (``TableHDU.write`` on
-    ``write``) because tests rarely spell out owners; root exports are matched
-    on the full name. Every name must appear as a whole word: a substring match
+    Every entry is matched on the last segment of its dotted path: a root
+    export or a namespace member on its own name (``torchfits.read`` on
+    ``read``, ``torchfits.staging.StageResult`` on ``StageResult``), a class
+    member on its member name (``TableHDU.write`` on ``write``), because
+    tests rarely spell out owners. So a member counts as mentioned when any
+    test uses a word of that name, whatever it is called on; the behaviour
+    tests in ``tests/test_public_surface.py`` make the flagged symbols do
+    real work. The name must appear as a whole word: a substring match
     would let ``to`` hit prose and ``read`` hit ``read_header``.
     """
     sources = _test_sources()
@@ -163,7 +180,9 @@ def report(entries: list[Entry]) -> tuple[list[Entry], dict[Entry, list[str]]]:
     """Return (unexercised entries that are not exempt, per-entry test files)."""
     exemptions = load_exemptions()
     hits = exercised(entries)
-    missing = [entry for entry in entries if not hits[entry] and entry.path not in exemptions]
+    missing = [
+        entry for entry in entries if not hits[entry] and entry.path not in exemptions
+    ]
     return missing, hits
 
 

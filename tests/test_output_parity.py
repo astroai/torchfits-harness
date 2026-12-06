@@ -327,27 +327,60 @@ def test_write_longstr_roundtrip_fitsio(parity_dir) -> None:
 
 
 def test_write_uint64_roundtrip_fitsio(parity_dir) -> None:
-    """uint64 uses the BZERO/TZERO = 2**63 convention (torchfits 1.3.1+)."""
-    values = np.array([0, 1, 2**63, 2**64 - 1], dtype=np.uint64)
+    """uint64 uses the BZERO/TZERO = 2**63 convention (torchfits 1.3.2+).
+
+    torchfits d7e62f3 / b4ee4bd / c0d7e85 write the offset as the exact
+    integer 2**63 and read it back as torch.uint64. fitsio 1.4.2 returns a
+    header integer above int64 range as its decimal string, so the card is
+    compared as an exact int.
+    """
+    values = np.array(
+        [0, 1, 2**32 + 7, 2**53 + 1, 2**63 - 1, 2**63, 2**63 + 1, 2**64 - 2, 2**64 - 1],
+        dtype=np.uint64,
+    )
     image = parity_dir / "tw_uint64.fits"
     torchfits.write(str(image), values, overwrite=True)
     header = fitsio.read_header(str(image), ext=0)
     assert header["BITPIX"] == 64
-    assert header["BZERO"] == 2**63
+    assert int(header["BZERO"]) == 2**63
     # fitsio cannot read any uint64 image (astropy's own included: CFITSIO
-    # status 412), so astropy is the image oracle.
+    # status 412), so astropy is the image oracle. CFITSIO parity is checked
+    # on the stored codes: torchfits must write exactly what fitsio writes.
     got = astropy_fits.getdata(str(image))
     assert got.dtype.kind == "u" and got.dtype.itemsize == 8
     np.testing.assert_array_equal(got, values)
+    fitsio_image = parity_dir / "fitsio_uint64.fits"
+    fitsio.write(str(fitsio_image), values.copy(), clobber=True)
+
+    def raw_codes(path: Path) -> np.ndarray:
+        with astropy_fits.open(str(path), do_not_scale_image_data=True) as hdul:
+            hdr = hdul[0].header
+            assert hdr["BITPIX"] == 64 and int(hdr["BZERO"]) == 2**63
+            return np.asarray(hdul[0].data).astype(np.int64)
+
+    codes = raw_codes(image)
+    _assert_exact(codes, raw_codes(fitsio_image), "uint64 codes vs fitsio")
+    _assert_exact(
+        codes, (values ^ np.uint64(2**63)).view(np.int64), "uint64 codes = v - 2**63"
+    )
+    for path in (image, fitsio_image):
+        out = torchfits.read(str(path))
+        assert out.dtype == torch.uint64, path.name
+        _assert_exact(out.numpy(), values, f"torchfits uint64 image {path.name}")
 
     table = parity_dir / "tw_uint64_table.fits"
     torchfits.table.write(str(table), {"U": values}, overwrite=True)
     header = fitsio.read_header(str(table), ext=1)
     assert header["TFORM1"] == "K"
-    assert header["TZERO1"] == 2**63
+    assert int(header["TZERO1"]) == 2**63
     got = fitsio.read(str(table), ext=1)["U"]
     assert got.dtype.kind == "u" and got.dtype.itemsize == 8
     np.testing.assert_array_equal(got, values)
+    with astropy_fits.open(str(table)) as hdul:
+        _assert_exact(hdul[1].data["U"], values, "uint64 column vs astropy")
+    out = torchfits.table.read_torch(str(table))["U"]
+    assert out.dtype == torch.uint64
+    _assert_exact(out.numpy(), values, "torchfits uint64 column round-trip")
 
 
 def test_write_table_quantize_roundtrip_fitsio(parity_dir) -> None:

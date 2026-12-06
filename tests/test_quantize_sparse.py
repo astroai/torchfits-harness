@@ -1,4 +1,4 @@
-"""Contracts for the int16 quantizer and the auto-mmap policy.
+"""Contracts for the int16 quantizer and for CFITSIO extended-syntax reads.
 
 Round 2, unit 2 part 5 -- ``_io_engine/quantize.py`` and
 ``_io_engine/image_meta.py``.
@@ -9,14 +9,14 @@ Round 2, unit 2 part 5 -- ``_io_engine/quantize.py`` and
   ``n_clipped == 0``. Reachable from ``write(..., quantize="robust")``.
 * ``keep_zero`` flattened every non-positive sample onto code 0 but counted
   only the non-finite ones in ``n_clipped``.
-* ``should_use_cold_nommap`` stat'ed the CFITSIO extended-syntax path whole,
-  so ``mef.fits[1]`` and ``mef.fits`` resolved opposite policies for the same
-  image.
+* ``mef.fits[1]`` and ``mef.fits`` name the same image. The ``mmap="auto"``
+  size gate once stat'ed the filtered path whole and resolved opposite
+  policies for the two spellings; torchfits 1.4.0rc4 removed that heuristic
+  ("auto" never maps), so what is left to pin is that both spellings read the
+  same pixels under every ``mmap`` mode.
 """
 
 from __future__ import annotations
-
-import os
 
 import numpy as np
 import pytest
@@ -24,16 +24,11 @@ import torch
 from astropy.io import fits
 
 import torchfits
-from torchfits._io_engine.caches import auto_mmap_cache, cold_nommap_cache
-from torchfits._io_engine.caches import image_meta_cache
-from torchfits._io_engine.image_meta import resolve_image_mmap, should_use_cold_nommap
 from torchfits._io_engine.quantize import (
     BLANK_CODE,
     dequantize_int16,
     quantize_int16_robust,
 )
-
-_MIB = 1 << 20
 
 
 def _sparse_image(
@@ -60,12 +55,6 @@ def _negative_sparse_image(side: int = 512, n_sources: int = 200) -> torch.Tenso
         -500.0, -1.0, n_sources
     )
     return image
-
-
-def _clear_policy_caches() -> None:
-    image_meta_cache.clear()
-    cold_nommap_cache.clear()
-    auto_mmap_cache.clear()
 
 
 def _round_trip(result, dtype: torch.dtype = torch.float32) -> torch.Tensor:
@@ -217,60 +206,28 @@ def test_keep_zero_reports_only_the_negatives():
     assert with_negative.n_clipped == without.n_clipped + 1
 
 
-# --- r2-024: the mmap policy is a property of the image, not of the path --
+# --- r2-024: an extended-syntax filter names the same image ---------------
 
 
-def _write_large_image(path: str) -> str:
-    data = np.zeros((2048, 2048), dtype=np.int16)
+def _write_large_image(path: str) -> np.ndarray:
+    """An 8 MiB int16 ramp in HDU 1 behind a small primary image."""
+    data = (np.arange(2048 * 2048) % 30000).astype(np.int16).reshape(2048, 2048)
     fits.HDUList(
         [
             fits.PrimaryHDU(data=np.zeros((8, 8), dtype=np.int16)),
             fits.ImageHDU(data=data, name="SCI"),
         ]
     ).writeto(path, overwrite=True)
-    return path
+    return data
 
 
-def test_auto_mmap_policy_ignores_a_cfitsio_filter(tmp_path):
-    """``mef.fits[1]`` and ``mef.fits`` name the same image, so same policy."""
-    path = _write_large_image(str(tmp_path / "mef.fits"))
-    assert os.path.getsize(path) >= _MIB
-    _clear_policy_caches()
-    plain = resolve_image_mmap(path, 1, "auto", 10)
-    _clear_policy_caches()
-    filtered = resolve_image_mmap(f"{path}[1]", 0, "auto", 10)
-    assert plain == filtered, (
-        f"same image resolved mmap={plain!r} unfiltered and {filtered!r} with a "
-        "CFITSIO HDU filter"
-    )
-
-
-def test_cold_nommap_gate_ignores_a_cfitsio_filter(tmp_path):
-    path = _write_large_image(str(tmp_path / "mef.fits"))
-    _clear_policy_caches()
-    plain = should_use_cold_nommap(path, 1, 10, True)
-    _clear_policy_caches()
-    filtered = should_use_cold_nommap(f"{path}[1]", 0, 10, True)
-    assert plain is filtered
-    assert plain is True, "a large int16 image is the case the gate exists for"
-
-
-def test_small_image_still_prefers_mmap_on_both_spellings(tmp_path):
-    """Non-vacuity: the fix must not turn the size gate off entirely."""
-    small = str(tmp_path / "small.fits")
-    fits.HDUList([fits.PrimaryHDU(data=np.zeros((8, 8), dtype=np.int32))]).writeto(
-        small, overwrite=True
-    )
-    _clear_policy_caches()
-    assert resolve_image_mmap(small, 0, "auto", 10) is True
-    _clear_policy_caches()
-    assert resolve_image_mmap(f"{small}[0]", 0, "auto", 10) is True
-
-
-def test_pixels_are_identical_under_both_spellings(tmp_path):
-    path = _write_large_image(str(tmp_path / "mef.fits"))
-    _clear_policy_caches()
-    a = torchfits.read_tensor(path, hdu=1, mmap=False)
-    _clear_policy_caches()
-    b = torchfits.read_tensor(f"{path}[1]", hdu=0, mmap=False)
-    assert torch.equal(a, b)
+@pytest.mark.parametrize("mmap", [False, "auto", True])
+def test_pixels_are_identical_under_both_spellings(tmp_path, mmap):
+    path = str(tmp_path / "mef.fits")
+    expected = torch.from_numpy(_write_large_image(path))
+    torchfits.clear_file_cache()
+    a = torchfits.read(path, hdu=1, mmap=mmap)
+    torchfits.clear_file_cache()
+    b = torchfits.read(f"{path}[1]", hdu=0, mmap=mmap)
+    assert torch.equal(a, expected), f"mmap={mmap!r}: hdu=1 read the wrong pixels"
+    assert torch.equal(b, expected), f"mmap={mmap!r}: {path}[1] read the wrong pixels"

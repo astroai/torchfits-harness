@@ -1,0 +1,33 @@
+domain,case_id,operation,mode,mmap_target,base_method,base_library,base_s,cand_s,ratio,ci_lo,ci_hi,ci,floor,floor_src,verdict,note
+remote,fs_stage_large_files,stage,default,auto,shutil,shutil,0.0400132939,0.0274213494,0.6853059761287311,0.6668257498239022,0.7043202722247316,paired,0.05,none,win,
+remote,fs_stage_small_files,stage,default,auto,shutil,shutil,0.0167439382,0.0536769221,3.205752521231833,3.055913549770929,3.3271003500984957,paired,0.05,none,loss,
+remote,http_cutout_plain_cold,cutout,default,auto,astropy_fsspec,astropy_fsspec,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_cutout_rice_cold,cutout,default,auto,astropy_fsspec,astropy_fsspec,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_cutout_rice_warm,cutout,default,auto,astropy_staged,astropy_staged,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_fetch_large_cold,fetch,default,auto,fsspec,fsspec,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_header_cold,first_byte,default,auto,astropy_fsspec,astropy_fsspec,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_loader_epoch_cold,epoch,default,auto,astropy_fsspec,astropy_fsspec,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_loader_epoch_warm,epoch,default,auto,astropy_staged,astropy_staged,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_loader_first_batch_cold,first_batch,default,auto,astropy_fsspec,astropy_fsspec,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_mef_ext_cold,read_full,default,auto,astropy_fsspec,astropy_fsspec,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_read_large_cold,read_full,default,auto,astropy_fsspec,astropy_fsspec,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_read_large_warm,read_full,default,auto,astropy_staged,astropy_staged,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_small_files_cold,fetch_many,default,auto,fsspec,fsspec,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_table_columns_cold,projection,default,auto,astropy_fsspec,astropy_fsspec,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_table_columns_warm,projection,default,auto,astropy_staged,astropy_staged,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_table_rows_cold,row_slice,default,auto,astropy_fsspec,astropy_fsspec,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,http_table_where_cold,where,default,auto,astropy_fsspec,astropy_fsspec,,,,,,,,,skipped,TFH_REMOTE_HTTP unset: run through `pixi run bench-remote`
+remote,pub_cutout_cold,cutout,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,1.90468285,0.767325047,0.4028623686615333,0.16581415038506137,0.5917973010792855,paired,0.05,none,win,
+remote,pub_cutout_rice_cold,cutout,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,2.39712851,0.280382228,0.11696587288298088,0.09384434357895405,0.3542711060103367,paired,0.05,none,win,
+remote,pub_fetch_cold,fetch,default,auto,s3fs,s3fs,3.00608003,2.10897071,0.7015683843919485,0.6244993877235124,0.7896780924427267,paired,0.05,none,win,
+remote,pub_header_cold,first_byte,default,auto,s3fs,s3fs,0.376823008,0.368950051,0.9791070162042759,0.6977137479728529,1.3827622751190094,paired,0.05,none,tie,
+remote,pub_read_cold,read,default,auto,fitsio_staged,fitsio_staged,3.4093139,1.83344673,0.5377758638442999,0.36010741971377225,0.5941712623756433,paired,0.05,none,win,
+remote,s3_cutout_rice_cold,cutout,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,,,,,,,,,skipped,no S3 server: TFH_REMOTE_S3_BUCKET unset
+remote,s3_fetch_large_cold,fetch,default,auto,s3fs,s3fs,,,,,,,,,skipped,no S3 server: TFH_REMOTE_S3_BUCKET unset
+remote,s3_loader_epoch_cold,epoch,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,,,,,,,,,skipped,no S3 server: TFH_REMOTE_S3_BUCKET unset
+remote,s3_loader_epoch_warm,epoch,default,auto,astropy_staged,astropy_staged,,,,,,,,,skipped,no S3 server: TFH_REMOTE_S3_BUCKET unset
+remote,s3_read_large_cold,read_full,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,,,,,,,,,skipped,no S3 server: TFH_REMOTE_S3_BUCKET unset
+remote,s3_small_files_cold,fetch_many,default,auto,s3fs,s3fs,,,,,,,,,skipped,no S3 server: TFH_REMOTE_S3_BUCKET unset
+remote,s3_table_columns_cold,projection,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,,,,,,,,,skipped,no S3 server: TFH_REMOTE_S3_BUCKET unset
+remote,vos_fetch_large_cold,fetch,default,auto,vos_client,vos_client,0.440677662,0.450243186,1.0217063963636985,0.947527920869645,1.1996094516682954,paired,0.05,none,tie,
+remote,vos_small_files_cold,fetch_many,default,auto,vos_client,vos_client,3.29898468,4.22470462,1.280607529223203,1.1694092407027432,2.0020004121772352,paired,0.05,none,loss,

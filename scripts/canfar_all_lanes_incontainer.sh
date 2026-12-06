@@ -22,9 +22,17 @@
 #   TORCHFITS_WHEEL        pip spec or path for the subject               [torchfits, latest]
 #   TORCHFITS_VERSION      exact release to install (wins over the floor)
 #   TORCHFITS_REF          torchfits checkout ref, for examples/oracle    [main]
+#   TORCHFITS_REPO_URL     repository of that ref (a fork's pre-tag build) [astroai/torchfits]
 #   TORCHFITS_CORPUS_TIER  ci | full                                      [ci]
 #   TORCHFITS_LANE_SECS    per-lane wall-clock cap                        [1800]
 #   TORCHFITS_GPU          set to 1 by the launcher for GPU lanes
+#   TORCHFITS_SCORECARD_RELEASE  release the scorecard compares with  [torchfits==1.3.3]
+#   TORCHFITS_SWEEP_FILTER   thread-sweep: case_id regex                  [table_large_where|cutout_rice_100]
+#   TORCHFITS_SWEEP_VAR      thread-sweep: the variable swept    [TORCHFITS_NUM_THREADS]
+#   TORCHFITS_SWEEP_THREADS  thread-sweep: its values (0: unset)  [1,2,4,8,0]
+#   TORCHFITS_SWEEP_REPEATS  thread-sweep: passes over the values  [1]
+#   TORCHFITS_SWEEP_BUDGET   thread-sweep: seconds per case and value [6]
+#   TORCHFITS_EXTRA_SUBJECTS thread-sweep, probe-where/keep/cutout/arc/table: more NAME:SPEC subjects, comma-separated  [unset]
 set -uo pipefail
 
 : "${TORCHFITS_HARNESS_RUN_ID:=lanes_$(date -u +%Y%m%d_%H%M%S)}"
@@ -33,6 +41,23 @@ DATA_ROOT="${TORCHFITS_DATA_ROOT:-${SCRATCH}/torchfits-data}"
 RUN_DIR="${TORCHFITS_RUN_ROOT:-${SCRATCH}/torchfits-harness}/${TORCHFITS_HARNESS_RUN_ID}"
 LOG_DIR="${RUN_DIR}/logs"
 mkdir -p "$RUN_DIR" "$LOG_DIR" "$DATA_ROOT"
+# /scratch dies with the session: after every lane, copy the run to
+# /arc/home/<vos path> and publish it to VOSpace with the session's
+# certificate. The launcher fetches from VOSpace, else from /arc (vault and
+# /arc are separate services; either can be down).
+VOS_DEST="${TORCHFITS_VOS_DEST:-}"
+ARC_DEST="${VOS_DEST:+/arc/home/${VOS_DEST#vos:}}"
+persist() {
+  [[ -n "$VOS_DEST" ]] || return 0
+  if [[ -d /arc/home ]]; then
+    mkdir -p "$ARC_DEST" && cp -a "$RUN_DIR/." "$ARC_DEST/" \
+      || echo "WARN: could not archive ${RUN_DIR} to ${ARC_DEST}"
+  fi
+  bash scripts/publish_canfar_bench_vos.sh "$RUN_DIR" "$VOS_DEST" > "${RUN_DIR}.publish.log" 2>&1 || {
+    echo "WARN: could not publish ${RUN_DIR} to ${VOS_DEST}"
+    tail -5 "${RUN_DIR}.publish.log"
+  }
+}
 
 # The image sets PIXI_HOME=/usr/local/share/pixi, which the job user cannot
 # write, so only an explicit TORCHFITS_PIXI_HOME may override scratch. Falling
@@ -121,7 +146,38 @@ else
   # Unpinned: the latest release is the default subject.
   WHEEL_SPEC="torchfits"
 fi
+# The CFITSIO oracle, the direct microbench and a subject built from source all
+# `find_package(ZLIB REQUIRED)`,
+# and the image ships the zlib runtime without headers. Without a prefix the
+# configure fails and the oracle tests turn into silent skips, which is how a
+# lane can look green while proving nothing about pure CFITSIO.
+ensure_cfitsio_build_deps() {
+  local prefix
+  for prefix in "${CONDA_PREFIX:-}" /usr/local /usr; do
+    [[ -n "$prefix" && -f "${prefix}/include/zlib.h" ]] && {
+      export ZLIB_ROOT="$prefix"
+      echo "zlib: ${prefix}"
+      return 0
+    }
+  done
+  prefix="${DATA_ROOT}/deps/zlib"
+  if [[ ! -f "${prefix}/include/zlib.h" ]]; then
+    local src="${DATA_ROOT}/deps/src"
+    mkdir -p "$src" "$prefix"
+    echo "--- building zlib 1.3.1 into ${prefix}"
+    curl -fsSL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \
+      | tar -xz -C "$src" || return 1
+    ( cd "${src}/zlib-1.3.1" && ./configure --prefix="$prefix" >/dev/null \
+        && make -j"$(nproc)" >/dev/null && make install >/dev/null ) || return 1
+  fi
+  export ZLIB_ROOT="$prefix"
+  echo "zlib: ${prefix}"
+}
+
 echo "subject spec: ${WHEEL_SPEC}"
+case "$WHEEL_SPEC" in
+  git+* | *.tar.gz | */) ensure_cfitsio_build_deps || { echo "FAIL: zlib for the source build"; exit 1; } ;;
+esac
 "$ENV_PY" -m pip install -q --no-cache-dir --no-deps "$WHEEL_SPEC" \
   > "${LOG_DIR}/subject.log" 2>&1 || {
   tail -20 "${LOG_DIR}/subject.log"
@@ -137,12 +193,20 @@ PY
 # A torchfits checkout is needed by three things that deliberately live outside
 # the wheel: the vendored CFITSIO the oracle compiles against, the example
 # gallery, and the real-data tests. It is not the subject - the wheel is.
-TF_DIR="${TORCHFITS_SOURCE:-${DATA_ROOT}/src/torchfits}"
+# One directory per commit: the data root outlives sessions, and a checkout
+# left at another commit (another ref, or a tag since moved) must never
+# supply this run's examples or tests. TORCHFITS_REPO_URL points at a fork,
+# e.g. for a pre-tag build tagged there.
+TF_REF="${TORCHFITS_REF:-main}"
+TF_URL="${TORCHFITS_REPO_URL:-https://github.com/astroai/torchfits.git}"
+TF_SHA="$(git ls-remote "$TF_URL" "$TF_REF" "${TF_REF}^{}" | awk 'NR==1{f=$1} /\^\{\}$/{p=$1} END{print (p ? p : f)}')"
+[[ -n "$TF_SHA" || -n "${TORCHFITS_SOURCE:-}" ]] || { echo "FAIL: ${TF_REF} not found at ${TF_URL}"; exit 1; }
+TF_DIR="${TORCHFITS_SOURCE:-${DATA_ROOT}/src/torchfits-${TF_SHA:0:12}}"
 if [[ ! -f "${TF_DIR}/pyproject.toml" ]]; then
   mkdir -p "$(dirname "$TF_DIR")"
-  echo "--- cloning torchfits ${TORCHFITS_REF:-main} into ${TF_DIR}"
-  git clone --depth 1 --branch "${TORCHFITS_REF:-main}" \
-    https://github.com/astroai/torchfits.git "$TF_DIR" \
+  echo "--- cloning torchfits ${TF_REF} into ${TF_DIR}"
+  git clone --depth 1 --branch "${TF_REF}" \
+    "$TF_URL" "$TF_DIR" \
     > "${LOG_DIR}/clone-torchfits.log" 2>&1 || {
     tail -10 "${LOG_DIR}/clone-torchfits.log"
     echo "FAIL: clone torchfits"
@@ -215,33 +279,6 @@ run_with_cap() {
     waited=$(( waited + 5 ))
   done
   wait "$pid"
-}
-
-# The CFITSIO oracle and the direct microbench both `find_package(ZLIB REQUIRED)`,
-# and the image ships the zlib runtime without headers. Without a prefix the
-# configure fails and the oracle tests turn into silent skips, which is how a
-# lane can look green while proving nothing about pure CFITSIO.
-ensure_cfitsio_build_deps() {
-  local prefix
-  for prefix in "${CONDA_PREFIX:-}" /usr/local /usr; do
-    [[ -n "$prefix" && -f "${prefix}/include/zlib.h" ]] && {
-      export ZLIB_ROOT="$prefix"
-      echo "zlib: ${prefix}"
-      return 0
-    }
-  done
-  prefix="${DATA_ROOT}/deps/zlib"
-  if [[ ! -f "${prefix}/include/zlib.h" ]]; then
-    local src="${DATA_ROOT}/deps/src"
-    mkdir -p "$src" "$prefix"
-    echo "--- building zlib 1.3.1 into ${prefix}"
-    curl -fsSL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \
-      | tar -xz -C "$src" || return 1
-    ( cd "${src}/zlib-1.3.1" && ./configure --prefix="$prefix" >/dev/null \
-        && make -j"$(nproc)" >/dev/null && make install >/dev/null ) || return 1
-  fi
-  export ZLIB_ROOT="$prefix"
-  echo "zlib: ${prefix}"
 }
 
 fetch_corpus() {
@@ -385,6 +422,371 @@ lane_bench_gpu() {
   return $rc
 }
 
+# The release scorecard is judged against a floor measured in the same
+# session, on the same subject: run noise-floor first, then scorecard
+# (TORCHFITS_LANES=noise-floor,scorecard; each takes about an hour, so raise
+# TORCHFITS_LANE_SECS). Neither is in "all": they need a quiet session.
+SESSION_FLOOR="${RUN_DIR}/gate-noise-floor-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).csv"
+
+lane_noise_floor() {
+  "$ENV_PY" scripts/bench_noise_floor.py --subject installed --suite standard \
+    --output-dir "${RUN_DIR}/noise-floor" -o "$SESSION_FLOOR"
+}
+
+# The subject against the scorecard's release, case by case, for each value of
+# one environment variable (TORCHFITS_SWEEP_VAR, default the native pool size;
+# the value 0 leaves it unset), in one session. On a CPU-limited host (a
+# container or batch job) this separates a thread-count or wait-policy effect
+# from a code one; one session, because CANFAR sessions differ by 15-30 %
+# between each other.
+# Each step also logs the cgroup's cpu.stat before and after (throttled
+# periods and time: a pool that burns the session's CPU quota shows there),
+# and TORCHFITS_SWEEP_REPEATS repeats the whole sweep (the host drifts).
+lane_thread_sweep() {
+  local n r rc=0 var="${TORCHFITS_SWEEP_VAR:-TORCHFITS_NUM_THREADS}"
+  local values="${TORCHFITS_SWEEP_THREADS:-1,2,4,8,0}"
+  local out="${RUN_DIR}/thread-sweep" spec extra=()
+  mkdir -p "$out"
+  resolve_extra_subjects || return 1
+  for spec in ${EXTRA_SUBJECTS[@]+"${EXTRA_SUBJECTS[@]}"}; do extra+=(--subject "$spec"); done
+  for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-1}; r++)); do
+    for n in ${values//,/ }; do
+      local setting=(env -u "$var")
+      [[ "$n" == 0 ]] || setting=(env "${var}=${n}")
+      echo "${var}=${n} repeat=${r} before $(tr '\n' ' ' < /sys/fs/cgroup/cpu.stat 2>/dev/null)" >> "${out}/cpu_stat.log"
+      "${setting[@]}" "$ENV_PY" benchmarks/bench_ab.py --suite standard \
+        --case-budget "${TORCHFITS_SWEEP_BUDGET:-6}" \
+        --filter "${TORCHFITS_SWEEP_FILTER:-table_large_where|cutout_rice_100}" \
+        --subject candidate=installed \
+        --subject "release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}" \
+        ${extra[@]+"${extra[@]}"} \
+        --run-id "${var}_${n}_r${r}" --output-dir "$out" || rc=1
+      echo "${var}=${n} repeat=${r} after $(tr '\n' ' ' < /sys/fs/cgroup/cpu.stat 2>/dev/null)" >> "${out}/cpu_stat.log"
+    done
+  done
+  return "$rc"
+}
+
+# TORCHFITS_EXTRA_SUBJECTS: more NAME:SPEC subjects (comma-separated, split
+# at the first colon; a wheel URL or git+URL@REF, a branch or tag such as a
+# fork's) for the thread-sweep and probe-where/-keep/-cutout lanes, timed alongside the
+# installed subject and the release. Not NAME=SPEC: the platform drops an
+# --env value that contains `=`. A git+ subject is built into a wheel once
+# per run (zlib headers exported in the lane's own shell), so every lane and
+# step times one build. EXTRA_SUBJECTS holds them as NAME=SPEC (bench_ab's form).
+EXTRA_SUBJECTS=()
+resolve_extra_subjects() {
+  local item spec name wheels
+  [[ ${#EXTRA_SUBJECTS[@]} -eq 0 ]] || return 0
+  local all="${TORCHFITS_EXTRA_SUBJECTS:-}"
+  for item in ${all//,/ }; do
+    name="${item%%:*}"
+    spec="${name}=${item#*:}"
+    if [[ "${item#*:}" == git+*@* ]]; then
+      # git+URL@REF: a clean clone has no extern/cfitsio, so vendor it as
+      # the lane's own checkout does, then build the wheel.
+      local url="${item#*:git+}" src="${RUN_DIR}/_wheels/${name}-src"
+      ensure_cfitsio_build_deps || return 1
+      wheels="${RUN_DIR}/_wheels/${name}"
+      mkdir -p "$wheels"
+      # Lanes run in their own shells: a later lane reuses the wheel an
+      # earlier one built in this run.
+      ls "$wheels"/torchfits-*.whl >/dev/null 2>&1 || {
+        git clone --depth 1 --branch "${url##*@}" "${url%@*}" "$src" \
+          && (cd "$src" && bash extern/vendor.sh --cfitsio-version extern/VERSIONS.txt) \
+          && "$ENV_PY" -m pip wheel --no-deps -w "$wheels" "$src"
+      } > "${LOG_DIR}/build-${name}.log" 2>&1 || { tail -20 "${LOG_DIR}/build-${name}.log"; return 1; }
+      spec="${name}=$(ls "$wheels"/torchfits-*.whl | head -1)"
+    fi
+    EXTRA_SUBJECTS+=("$spec")
+  done
+}
+
+# A subject venv sees this environment's site-packages: a wheel of the same
+# version as the installed subject is installed with --force-reinstall, and
+# this fails a venv that still imports torchfits from outside itself.
+subject_from_venv() {
+  "${1}/bin/python" - "$1" <<'PY'
+import os, sys, torchfits
+venv = os.path.realpath(sys.argv[1])
+where = os.path.realpath(torchfits.__file__)
+if not where.startswith(venv + os.sep):
+    sys.exit(f"FAIL: subject venv {venv} imports torchfits from {where}")
+PY
+}
+
+# Decompose a filtered table read (scripts/probe_where.py) under the subject,
+# the scorecard's release and TORCHFITS_EXTRA_SUBJECTS, for each
+# TORCHFITS_SWEEP_THREADS value, TORCHFITS_SWEEP_REPEATS times: where they
+# differ on this host. Records the host's CPU model in cpu.txt.
+# probe-keep runs the probe's keep suite instead: where at 5-93% keep on
+# 200k- and 1M-row tables, the scan's cost against its hit rate.
+lane_probe_where() { probe_lane where; }
+lane_probe_keep() { probe_lane keep; }
+probe_lane() {
+  local suite="$1" n r py spec rc=0 out="${RUN_DIR}/probe-$1"
+  local specs=("release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}")
+  local pythons=("$ENV_PY") labels=(candidate)
+  mkdir -p "$out"
+  grep -m1 "model name" /proc/cpuinfo > "${out}/cpu.txt" 2>/dev/null || true
+  resolve_extra_subjects || return 1
+  for spec in ${EXTRA_SUBJECTS[@]+"${EXTRA_SUBJECTS[@]}"}; do specs+=("$spec"); done
+  for spec in "${specs[@]}"; do
+    local venv="${out}/venv-${spec%%=*}"
+    "$ENV_PY" -m venv --system-site-packages "$venv" || return 1
+    "${venv}/bin/python" -m pip install --quiet --no-deps --force-reinstall "${spec#*=}" \
+      > "${LOG_DIR}/probe-subject-${spec%%=*}.log" 2>&1 || return 1
+    subject_from_venv "$venv" || return 1
+    pythons+=("${venv}/bin/python")
+    labels+=("${spec%%=*}")
+  done
+  for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-1}; r++)); do
+    local values="${TORCHFITS_SWEEP_THREADS:-1,0}"
+    for n in ${values//,/ }; do
+      for py in "${!pythons[@]}"; do
+        local setting=(env -u TORCHFITS_NUM_THREADS)
+        [[ "$n" == 0 ]] || setting=(env "TORCHFITS_NUM_THREADS=${n}")
+        "${setting[@]}" "${pythons[$py]}" scripts/probe_where.py --suite "$suite" \
+          --fixtures "${out}/fixtures" --label "${labels[$py]}" --out "${out}/probe.jsonl" || rc=1
+      done
+    done
+  done
+  return "$rc"
+}
+
+# probe-numa: does a table read run at two speeds per process because of
+# where its threads run relative to the file's pages? The cases in
+# TORCHFITS_SWEEP_FILTER (TORCHFITS_SWEEP_BUDGET s each), subject vs release,
+# with the whole run pinned (taskset) to each NUMA node's CPUs in turn, then
+# unpinned, TORCHFITS_SWEEP_REPEATS passes. One fixture set, written by the
+# first run (pinned to the first node), so its pages sit on that node; kept
+# out of the run directory, which is persisted. The node layout and lscpu go
+# to nodes.txt.
+lane_probe_numa() {
+  local out="${RUN_DIR}/probe-numa" r node rc=0 d nodes=()
+  mkdir -p "$out"
+  command -v taskset >/dev/null || { echo "FAIL: no taskset"; return 1; }
+  for d in /sys/devices/system/node/node[0-9]*; do [[ -d "$d" ]] && nodes+=("${d##*node}"); done
+  { lscpu; grep -i allowed_list /proc/self/status
+    for node in "${nodes[@]}"; do echo "node${node}: $(cat "/sys/devices/system/node/node${node}/cpulist")"; done
+  } > "${out}/nodes.txt" 2>&1
+  for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-3}; r++)); do
+    for node in "${nodes[@]}" unpinned; do
+      local pin=()
+      [[ "$node" == unpinned ]] || pin=(taskset -c "$(cat "/sys/devices/system/node/node${node}/cpulist")")
+      ${pin[@]+"${pin[@]}"} "$ENV_PY" benchmarks/bench_ab.py --suite standard \
+        --case-budget "${TORCHFITS_SWEEP_BUDGET:-20}" \
+        --filter "${TORCHFITS_SWEEP_FILTER:-table_large_read|table_large_projection}" \
+        --fixtures-dir "${SCRATCH}/probe-numa-fixtures" \
+        --subject candidate=installed \
+        --subject "release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}" \
+        --run-id "node_${node}_r${r}" --output-dir "$out" || rc=1
+    done
+  done
+  return "$rc"
+}
+
+# probe-alloc: why do some cases lose to fitsio on CANFAR hosts only? The
+# candidate against astropy, fitsio and cfitsio (bench_ab --peers) on the
+# standard-suite cases in TORCHFITS_SWEEP_FILTER plus the "probe" suite
+# (loader_epoch_64 with the dataset's mmap "auto" and off), under three
+# settings, interleaved, TORCHFITS_SWEEP_REPEATS passes:
+#   default   glibc malloc as shipped
+#   keep      malloc keeps freed memory (no mmap'd chunks up to 32 MiB, no
+#             trim), so a buffer freed by one call is reused by the next
+#             instead of being unmapped and faulted in again
+#   threads1  TORCHFITS_NUM_THREADS=1
+# GLIBC_TUNABLES is set here: CANFAR drops --env values containing '='.
+lane_probe_alloc() {
+  local out="${RUN_DIR}/probe-alloc" r setting rc=0
+  local keep="glibc.malloc.mmap_threshold=33554432:glibc.malloc.trim_threshold=17179869184"
+  local filter="${TORCHFITS_SWEEP_FILTER:-^(loader_epoch_64|cutout_large_64|image_write_float32|image_small_int16|image_large_float32)\$}"
+  mkdir -p "$out"
+  { lscpu; ldd --version | head -1; grep -i allowed_list /proc/self/status
+    cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null; } > "${out}/host.txt" 2>&1
+  for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-3}; r++)); do
+    for setting in default keep threads1; do
+      local env_=(env -u GLIBC_TUNABLES -u TORCHFITS_NUM_THREADS)
+      [[ "$setting" == keep ]] && env_+=("GLIBC_TUNABLES=${keep}")
+      [[ "$setting" == threads1 ]] && env_+=("TORCHFITS_NUM_THREADS=1")
+      local args=(--peers --case-budget "${TORCHFITS_SWEEP_BUDGET:-20}"
+        --fixtures-dir "${SCRATCH}/probe-alloc-fixtures" --subject candidate=installed)
+      "${env_[@]}" "$ENV_PY" benchmarks/bench_ab.py --suite standard --filter "$filter" \
+        "${args[@]}" --run-id "${setting}_standard_r${r}" --output-dir "$out" || rc=1
+      "${env_[@]}" "$ENV_PY" benchmarks/bench_ab.py --suite probe \
+        "${args[@]}" --run-id "${setting}_probe_r${r}" --output-dir "$out" || rc=1
+    done
+  done
+  return "$rc"
+}
+
+# probe-cutout: which way of reading one cutout beats fitsio on this host?
+# cutout_large_64 under each value of TORCHFITS_SUBSET_ONESHOT in
+# TORCHFITS_SWEEP_THREADS (a probe build's switch: 0 maps the whole image
+# with WILLNEED, 1 maps it without advice, 2 preads the window's rows, 3 reads
+# through fits_read_subset), then the standard-suite cases in
+# TORCHFITS_SWEEP_FILTER once, for the installed subject, every
+# TORCHFITS_EXTRA_SUBJECTS build and the peers (bench_ab --peers),
+# TORCHFITS_SWEEP_REPEATS passes; each pass also runs scripts/probe_cutout.py
+# under every subject (the cutout and a small read split into open, read and
+# checks, against fitsio, and single system calls timed on this host). With
+# strace in the image, strace -c counts the system calls of 500 cutouts and
+# 500 small reads per subject and of fitsio's. The kernel, transparent huge
+# pages and the scratch file system go to host.txt.
+lane_probe_cutout() {
+  local out="${RUN_DIR}/probe-cutout" r v i op spec rc=0 subjects=(--subject candidate=installed)
+  local values="${TORCHFITS_SWEEP_THREADS:-0,1,2,3}"
+  local filter="${TORCHFITS_SWEEP_FILTER:-image_small_int16|loader_epoch_64}"
+  local fixtures="${SCRATCH}/probe-cutout-fixtures"
+  local pythons=("$ENV_PY") labels=(candidate)
+  mkdir -p "$out"
+  { uname -r; lscpu; cat /sys/kernel/mm/transparent_hugepage/enabled; df -T "$SCRATCH"; } > "${out}/host.txt" 2>&1
+  resolve_extra_subjects || return 1
+  for spec in ${EXTRA_SUBJECTS[@]+"${EXTRA_SUBJECTS[@]}"}; do
+    subjects+=(--subject "$spec")
+    local venv="${out}/venv-${spec%%=*}"
+    "$ENV_PY" -m venv --system-site-packages "$venv" || return 1
+    "${venv}/bin/python" -m pip install --quiet --no-deps --force-reinstall "${spec#*=}" \
+      > "${LOG_DIR}/probe-subject-${spec%%=*}.log" 2>&1 || return 1
+    subject_from_venv "$venv" || return 1
+    pythons+=("${venv}/bin/python")
+    labels+=("${spec%%=*}")
+  done
+  local args=(--peers --case-budget "${TORCHFITS_SWEEP_BUDGET:-20}"
+    --fixtures-dir "${fixtures}" "${subjects[@]}")
+  for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-3}; r++)); do
+    for v in ${values//,/ }; do
+      env "TORCHFITS_SUBSET_ONESHOT=${v}" "$ENV_PY" benchmarks/bench_ab.py --suite standard \
+        --filter '^cutout_large_64$' "${args[@]}" --run-id "oneshot${v}_r${r}" --output-dir "$out" || rc=1
+    done
+    "$ENV_PY" benchmarks/bench_ab.py --suite standard --filter "$filter" \
+      "${args[@]}" --run-id "cases_r${r}" --output-dir "$out" || rc=1
+    for i in "${!pythons[@]}"; do
+      "${pythons[$i]}" scripts/probe_cutout.py --fixtures "${fixtures}/split" \
+        --modes "$values" --label "${labels[$i]}" --out "${out}/probe.jsonl" || rc=1
+    done
+  done
+  if command -v strace >/dev/null; then
+    for i in "${!pythons[@]}"; do
+      for op in read_subset:0 read_subset:1 read_subset:2 small_read fitsio_cutout fitsio_small; do
+        strace -f -c -o "${out}/strace-${labels[$i]}-${op/:/}.txt" "${pythons[$i]}" \
+          scripts/probe_cutout.py --fixtures "${fixtures}/split" --loop "$op" --n 500 || true
+      done
+    done
+  else
+    echo "no strace in the image" > "${out}/strace-none.txt"
+  fi
+  return "$rc"
+}
+
+# probe-arc: cutouts from a 1.6 GB float32 mosaic on /arc (CephFS) and on
+# /scratch, cold (the file's pages dropped from the page cache) and warm, by
+# torchfits.read_subset, open_subset_reader, fitsio, astropy and plain preads
+# (scripts/probe_arc.py). The installed subject and the peers and preads
+# run under the lane's env; every TORCHFITS_EXTRA_SUBJECTS build runs the two
+# torchfits arms. The mosaic stays in TFH_ARC_PROBE_DIR for the next run.
+#   TFH_ARC_PROBE_DIR   [/arc/projects/astroai/tfh-bench/arcprobe]
+lane_probe_arc() {
+  local out="${RUN_DIR}/probe-arc" i spec rc=0
+  local arc="${TFH_ARC_PROBE_DIR:-/arc/projects/astroai/tfh-bench/arcprobe}"
+  local scratch="${SCRATCH}/arcprobe"
+  local pythons=("$ENV_PY") labels=(candidate)
+  mkdir -p "$out" "$arc" "$scratch" || return 1
+  { uname -r; grep -E ' /arc| /scratch' /proc/mounts; stat -f -c '%n %T' "$arc" "$scratch"
+    df -h "$arc" "$scratch"; } > "${out}/host.txt" 2>&1
+  resolve_extra_subjects || return 1
+  for spec in ${EXTRA_SUBJECTS[@]+"${EXTRA_SUBJECTS[@]}"}; do
+    local venv="${out}/venv-${spec%%=*}"
+    "$ENV_PY" -m venv --system-site-packages "$venv" || return 1
+    "${venv}/bin/python" -m pip install --quiet --no-deps --force-reinstall "${spec#*=}" \
+      > "${LOG_DIR}/probe-arc-subject-${spec%%=*}.log" 2>&1 || return 1
+    subject_from_venv "$venv" || return 1
+    pythons+=("${venv}/bin/python")
+    labels+=("${spec%%=*}")
+  done
+  for i in "${!pythons[@]}"; do
+    local arms=()
+    [[ $i -eq 0 ]] || arms=(--arms tf_once,tf_reader)
+    "${pythons[$i]}" scripts/probe_arc.py --dirs "${arc},${scratch}" --label "${labels[$i]}" \
+      --out "${out}/probe.jsonl" ${arms[@]+"${arms[@]}"} || rc=1
+  done
+  return "$rc"
+}
+
+# probe-table: the scorecard's full table read (table_large_read, 200k rows x
+# 8 columns) per call, with its page faults, in fresh processes under four
+# glibc allocator settings (scripts/probe_table.py), for the installed
+# subject and every TORCHFITS_EXTRA_SUBJECTS build. Records the host's
+# transparent hugepage settings and glibc (not in "all").
+lane_probe_table() {
+  local out="${RUN_DIR}/probe-table" spec subjects=(--subject "candidate=${ENV_PY}")
+  mkdir -p "$out" || return 1
+  resolve_extra_subjects || return 1
+  for spec in ${EXTRA_SUBJECTS[@]+"${EXTRA_SUBJECTS[@]}"}; do
+    local venv="${out}/venv-${spec%%=*}"
+    "$ENV_PY" -m venv --system-site-packages "$venv" || return 1
+    "${venv}/bin/python" -m pip install --quiet --no-deps --force-reinstall "${spec#*=}" \
+      > "${LOG_DIR}/probe-table-subject-${spec%%=*}.log" 2>&1 || return 1
+    subject_from_venv "$venv" || return 1
+    subjects+=(--subject "${spec%%=*}=${venv}/bin/python")
+  done
+  "$ENV_PY" scripts/probe_table.py "${subjects[@]}" \
+    --fixtures-dir "${SCRATCH}/probe-table-fixtures" --out "${out}/probe.jsonl"
+}
+
+# probe-solo: the candidate's table reads run at two speeds on CANFAR hosts
+# (table_large_read 1.1-1.3 ms, or 2.3-2.6 in every scorecard session of
+# 1.4.0rc4 rc4r7/rc4r8, never on GitHub or macOS). Is the slow mode the
+# candidate's own process history, or 1.3.3 running beside it? The standard
+# suite (TORCHFITS_SWEEP_BUDGET s per case, the scorecard's eight rounds) for
+# the candidate alone, the release alone, then both, TORCHFITS_SWEEP_REPEATS
+# passes, with every call's page faults (TFH_AB_RUSAGE=1: metrics.csv) and
+# the cgroup's cpu.stat around each run.
+lane_probe_solo() {
+  local out="${RUN_DIR}/probe-solo" r who rc=0
+  local release="release=${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}"
+  mkdir -p "$out" || return 1
+  for ((r = 1; r <= ${TORCHFITS_SWEEP_REPEATS:-2}; r++)); do
+    for who in candidate release both; do
+      local subjects=(--subject candidate=installed)
+      [[ "$who" == release ]] && subjects=(--subject "$release")
+      [[ "$who" == both ]] && subjects+=(--subject "$release")
+      echo "${who} repeat=${r} before $(tr '\n' ' ' < /sys/fs/cgroup/cpu.stat 2>/dev/null)" >> "${out}/cpu_stat.log"
+      TFH_AB_RUSAGE=1 "$ENV_PY" benchmarks/bench_ab.py --suite standard \
+        --case-budget "${TORCHFITS_SWEEP_BUDGET:-8}" --min-rounds 8 \
+        ${TORCHFITS_SWEEP_FILTER:+--filter "$TORCHFITS_SWEEP_FILTER"} \
+        "${subjects[@]}" --run-id "${who}_r${r}" --output-dir "$out" || rc=1
+      echo "${who} repeat=${r} after $(tr '\n' ' ' < /sys/fs/cgroup/cpu.stat 2>/dev/null)" >> "${out}/cpu_stat.log"
+    done
+  done
+  return "$rc"
+}
+
+# probe-range: a cold partial read of a large public S3 HDU (pub_read_cold:
+# 75 MB of a 224 MB HST file) per range-fetch setting, in fresh processes with
+# fresh caches (scripts/probe_range.py), TORCHFITS_SWEEP_REPEATS passes. Runs
+# in the remote env (obstore) with the subject installed there.
+lane_probe_range() {
+  local out="${RUN_DIR}/probe-range"
+  mkdir -p "$out" "${SCRATCH}/tfh-tmp" || return 1
+  pixi install -e remote > "${LOG_DIR}/probe-range-env.log" 2>&1 || return 1
+  pixi run -e remote subject "$WHEEL_SPEC" >> "${LOG_DIR}/probe-range-env.log" 2>&1 || return 1
+  TMPDIR="${SCRATCH}/tfh-tmp" pixi run -e remote python scripts/probe_range.py \
+    --repeats "${TORCHFITS_SWEEP_REPEATS:-4}" --out "${out}/probe.jsonl"
+}
+
+lane_scorecard() {
+  if [[ ! -f "$SESSION_FLOOR" ]]; then
+    echo "FAIL: no session noise floor at ${SESSION_FLOOR}; run the noise-floor lane first"
+    return 1
+  fi
+  "$ENV_PY" scripts/scorecard.py --profile full \
+    --release "${TORCHFITS_SCORECARD_RELEASE:-torchfits==1.3.3}" \
+    --noise-floor "$SESSION_FLOOR" \
+    --output-dir "${RUN_DIR}/scorecard" \
+    --run-id "scorecard_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m)_${TORCHFITS_HARNESS_RUN_ID}"
+}
+
 lane_cfitsio_direct() {
   if [[ ! -f "${TF_DIR}/extern/cfitsio/CMakeLists.txt" ]]; then
     echo "FAIL: ${TF_DIR} has no vendored CFITSIO"
@@ -393,6 +795,41 @@ lane_cfitsio_direct() {
   ensure_cfitsio_build_deps || return 1
   ln -sfn "${TF_DIR}/extern" "${REPO_ROOT}/extern"
   "$ENV_PY" benchmarks/run_cfitsio_direct_bench.py
+}
+
+# The remote lane against the endpoints a session reaches with its own
+# certificate: VOSpace and /arc -> /scratch staging. It uploads the tier to
+# both first (idempotent), then times torchfits against vcp/vos and cp/rsync.
+# Its S3 arm reads public open data anonymously (STScI on AWS, the pub_*
+# cases, on by default here: TFH_REMOTE_PUBLIC=0 turns them off); a private
+# bucket joins only if TFH_REMOTE_S3_BUCKET and its keys are in the session.
+# Not in "all": it writes to VOSpace and a shared /arc project.
+#   TFH_TIER          ci | full                                  [ci]
+#   TFH_REMOTE_FS     shared copy of the tier   [/arc/projects/astroai/tfh-bench]
+#   TFH_REMOTE_VOS_BASE  VOSpace copy          [vos:<user of TORCHFITS_VOS_DEST>/tfh-bench]
+lane_remote() {
+  local tier="${TFH_TIER:-ci}"
+  local fs="${TFH_REMOTE_FS:-/arc/projects/astroai/tfh-bench}"
+  local vos_user="${TORCHFITS_VOS_DEST#vos:}"
+  local vos="${TFH_REMOTE_VOS_BASE:-vos:${vos_user%%/*}/tfh-bench}"
+  local run_id="remote_canfar_${tier}_${TORCHFITS_HARNESS_RUN_ID}"
+  pixi install -e remote || return 1
+  # vcp/vos are PyPI-only; into the remote env, never into $HOME.
+  pixi run -e remote pip install --quiet vos || return 1
+  TFH_UPLOAD_FS="$fs" \
+    pixi run -e remote bash scripts/remote_lane_upload.sh "$tier" || return 1
+  # VOSpace is a separate service: when the upload fails, run without the
+  # vos_* arms (they report SKIPPED) rather than lose the /arc and S3 arms.
+  local vos_tier="${vos}/${tier}"
+  if ! TFH_UPLOAD_VOS="$vos" \
+      pixi run -e remote bash scripts/remote_lane_upload.sh "$tier"; then
+    echo "WARN: VOSpace upload to ${vos} failed; vos_* arms skipped" >&2
+    vos_tier=""
+  fi
+  TFH_REMOTE_PUBLIC="${TFH_REMOTE_PUBLIC:-1}" \
+    TFH_TIER="$tier" TFH_RUN_ID="$run_id" TFH_REMOTE_VOS="$vos_tier" \
+    TFH_FS_SOURCE="${fs}/${tier}" bash scripts/canfar_remote_lane.sh || return 1
+  cp -a "benchmarks_results/${run_id}" "${RUN_DIR}/remote"
 }
 
 LANES="${TORCHFITS_LANES:-all}"
@@ -430,14 +867,18 @@ for lane in $LANES; do
     echo "[ OK ] lane=${lane} ${secs}s"
   fi
   RESULTS+=("lane=${lane} status=${rc} secs=${secs}")
+  persist
 done
 
 echo "=== summary ==="
 printf '%s\n' "${RESULTS[@]}" | tee "${RUN_DIR}/summary.txt"
+echo "results: ${VOS_DEST:-${RUN_DIR} (not persisted: TORCHFITS_VOS_DEST unset)}"
 if [[ "$fail" -ne 0 ]]; then
   echo "RESULT: FAIL"
   echo "RESULT: FAIL" >> "${RUN_DIR}/summary.txt"
+  persist
   exit 1
 fi
 echo "RESULT: PASS"
 echo "RESULT: PASS" >> "${RUN_DIR}/summary.txt"
+persist

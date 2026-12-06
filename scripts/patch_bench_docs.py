@@ -123,7 +123,10 @@ def _run_stats(run_id: str, csv_path: Path, deficits_path: Path) -> dict[str, st
 
 
 def _hosts_table(runs: list[dict[str, str]]) -> str:
-    lines = []
+    lines = [
+        "| Platform | Run ID | Rows | Time deficits | Median peak RSS (MB) | Notes |",
+        "|---|---|---:|---:|---:|---|",
+    ]
     for r in runs:
         lines.append(
             f"| {r['host']} | `{r['run_id']}` | {r['rows']} | {r['deficits']} | "
@@ -179,6 +182,11 @@ def _resolve_runs(args: argparse.Namespace) -> list[tuple[str, Path, Path]]:
     return runs
 
 
+def _label(version: str, run_ids: list[str]) -> str:
+    runs = ", ".join(f"`{r}`" for r in run_ids)
+    return f"_Measured torchfits {version}; run {runs}._\n\n"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--docs", type=Path, default=_REPO / "docs" / "benchmarks.md")
@@ -192,33 +200,26 @@ def main() -> int:
     parser.add_argument("--deficits", type=Path, default=None)
     parser.add_argument("--run-id", default="")
     parser.add_argument(
-        "--quick-dir",
-        type=Path,
-        default=_REPO / "benchmarks_results" / "quick",
-        help="Directory containing per-scope quick-bench JSON files "
-        "(`fits.json`, `fitstable.json`). Missing files produce empty rows.",
+        "--torchfits-version",
+        required=True,
+        help="torchfits version the runs measured; every generated block is "
+        "labelled with it (results.csv does not record it)",
     )
     args = parser.parse_args()
     resolved = _resolve_runs(args)
-    primary_csv = resolved[0][1]
+    primary_id, primary_csv, _ = resolved[0]
     primary_dir = primary_csv.parent
+    all_ids = [rid for rid, _c, _d in resolved]
     deficit_paths = [d for _rid, _c, d in resolved]
     concat_deficits = _concat_deficits(deficit_paths)
 
     iopath = _render("render_bench_iopath_table.py", "--csv", str(primary_csv))
-    deficits = _render("render_bench_deficits.py", "--csv", str(concat_deficits))
+    # The page lists the largest lags per platform; every row is in the CSVs.
+    deficits = _render(
+        "render_bench_deficits.py", "--csv", str(concat_deficits), "--max-rows", "4"
+    )
     highlights = _render(
         "render_bench_highlights.py", "--results-dir", str(primary_dir)
-    )
-    full_table = _render(
-        "render_full_benchmarks_table.py", "--results-dir", str(primary_dir)
-    )
-    quick = _render("render_bench_quick.py", "--quick-dir", str(args.quick_dir))
-    ml_csv = primary_dir / "ml_results.csv"
-    ml = (
-        _render("render_bench_ml.py", "--csv", str(ml_csv))
-        if ml_csv.is_file()
-        else "_Run `pixi run bench-ml` to populate ML loader throughput._\n"
     )
     if deficits.startswith("## Performance deficits"):
         deficits = deficits.split("\n", 2)[-1] if "\n\n" in deficits else ""
@@ -228,43 +229,22 @@ def main() -> int:
         highlights = highlights.split("\n", 2)[-1] if "\n\n" in highlights else ""
         if highlights.startswith("\n"):
             highlights = highlights[1:]
-    if full_table.startswith("## Exhaustive Benchmark Results"):
-        full_table = full_table.split("\n", 2)[-1] if "\n\n" in full_table else ""
-        if full_table.startswith("\n"):
-            full_table = full_table[1:]
 
     stats = [_run_stats(rid, csv_p, def_p) for rid, csv_p, def_p in resolved]
     hosts = _hosts_table(stats)
 
+    version = args.torchfits_version
+    primary_label = _label(version, [primary_id])
+    all_label = _label(version, all_ids)
     text = args.docs.read_text(encoding="utf-8")
-    text = _replace_block(
-        text, "<!-- BENCH_IOPATH_BEGIN -->", "<!-- BENCH_IOPATH_END -->", iopath
-    )
-    text = _replace_block(
-        text,
-        "<!-- BENCH_HIGHLIGHTS_BEGIN -->",
-        "<!-- BENCH_HIGHLIGHTS_END -->",
-        highlights,
-    )
-    text = _replace_block(
-        text,
-        "<!-- BENCH_FULL_TABLE_BEGIN -->",
-        "<!-- BENCH_FULL_TABLE_END -->",
-        full_table,
-    )
-    text = _replace_block(
-        text, "<!-- BENCH_DEFICITS_BEGIN -->", "<!-- BENCH_DEFICITS_END -->", deficits
-    )
-    if "<!-- BENCH_HOSTS_BEGIN -->" in text:
+    for name, body in (
+        ("IOPATH", primary_label + iopath),
+        ("HIGHLIGHTS", primary_label + highlights),
+        ("DEFICITS", all_label + deficits),
+        ("HOSTS", all_label + hosts),
+    ):
         text = _replace_block(
-            text, "<!-- BENCH_HOSTS_BEGIN -->", "<!-- BENCH_HOSTS_END -->", hosts
-        )
-    text = _replace_block(
-        text, "<!-- BENCH_QUICK_BEGIN -->", "<!-- BENCH_QUICK_END -->", quick
-    )
-    if "<!-- BENCH_ML_BEGIN -->" in text:
-        text = _replace_block(
-            text, "<!-- BENCH_ML_BEGIN -->", "<!-- BENCH_ML_END -->", ml
+            text, f"<!-- BENCH_{name}_BEGIN -->", f"<!-- BENCH_{name}_END -->", body
         )
     args.docs.write_text(text, encoding="utf-8")
     concat_deficits.unlink(missing_ok=True)

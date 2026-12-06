@@ -150,27 +150,23 @@ def test_scorecard_counts_table_within_floor() -> None:
 def test_bench_all_exits_nonzero_on_domain_failure(monkeypatch) -> None:
     import benchmarks.bench_all as bench_all
 
+    # Through the real parser, so an option added to bench_all (--ci-target
+    # was) cannot leave this test's hand-built Namespace behind.
     monkeypatch.setattr(
-        bench_all,
-        "_parse_args",
-        lambda: __import__("argparse").Namespace(
-            scope="fits",
-            fits_only=False,
-            fitstable_only=False,
-            suite="",
-            output_dir=Path(tempfile.mkdtemp()),
-            run_id="fail_test",
-            profile="user",
-            mmap=False,
-            no_mmap=True,
-            mmap_matrix=False,
-            filter="",
-            operation="",
-            quick=True,
-            keep_temp=False,
-            no_gpu=True,
-            gpu_only=False,
-        ),
+        sys,
+        "argv",
+        [
+            "bench_all.py",
+            "--scope",
+            "fits",
+            "--output-dir",
+            tempfile.mkdtemp(),
+            "--run-id",
+            "fail_test",
+            "--no-mmap",
+            "--quick",
+            "--no-gpu",
+        ],
     )
 
     def _boom(**kwargs):
@@ -453,8 +449,7 @@ def test_every_runnable_benchmark_script_has_an_entry_point() -> None:
     `bench_metadata.py` (232 lines) both have a real `argparse` entry point and
     a careful module docstring, so nothing about reading them says "dead": the
     only evidence they were unreachable was grepping for their names, which
-    found them in dated `.cursor/harness/**/tracked-files.txt` review manifests
-    and nowhere else. `bench_metadata.py` is worse than idle -- it is the
+    found them in dated review manifests and nowhere else. `bench_metadata.py` is worse than idle -- it is the
     measurement behind `bench_import_boundary._METADATA_BUDGET_MS`, so that
     budget's comment points at numbers only this script produces, while the
     script itself had no way to be run.
@@ -462,17 +457,9 @@ def test_every_runnable_benchmark_script_has_an_entry_point() -> None:
     Both now have pixi tasks. This asserts the general rule so the next
     unreferenced benchmark fails here rather than in a code review.
 
-    Two directory classes are excluded from the search, and both exclusions
-    were added because the first version of this test passed for the wrong
-    reason:
-
-    * `.cursor/harness/**` -- dated review manifests. A name in
-      `tracked-files.txt` is a *scope* record ("this existed on 2026-08-26"),
-      not a caller.
-    * `tests/` -- running `pytest` is not a way to launch a benchmark, and
-      without this exclusion the guard matched its own docstring, which names
-      both orphans. That is the same substring-gate mistake recorded as CP-012,
-      repeated one unit later; the break-it is what caught it.
+    `tests/` is excluded from the search: running `pytest` is not a way to
+    launch a benchmark, and without the exclusion the guard matched its own
+    docstring, which names both orphans.
 
     Launching by path string counts, which is why this greps the whole tree
     rather than only pixi tasks: `bench_all.py` runs
@@ -506,7 +493,6 @@ def test_every_runnable_benchmark_script_has_an_entry_point() -> None:
                 "-l",
                 "--",
                 stem,
-                ":(exclude).cursor/harness",
                 ":(exclude)tests",
                 f":(exclude){rel}",
             ],
@@ -521,6 +507,6 @@ def test_every_runnable_benchmark_script_has_an_entry_point() -> None:
     assert not orphans, (
         'these benchmark scripts have an `if __name__ == "__main__"` entry '
         "point but nothing in the tree launches, imports or tests them "
-        f"(searched all tracked files except .cursor/harness review manifests "
-        f"and tests/, neither of which is a launch path): {orphans}"
+        f"(searched all tracked files except tests/, which is not a launch "
+        f"path): {orphans}"
     )

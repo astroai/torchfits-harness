@@ -50,6 +50,9 @@ SOURCES = [
     source
     for source in corpus.sources(tier=TIER)
     if source["kind"] != "astropy"  # covered by test_astropy_corpus_diff.py
+    # astropy and fitsio do not expand fpack-compressed tables (ZTABLE);
+    # test_corpus_bitexact.py compares them against their funpack output.
+    and "compressed_table" not in corpus.families(source)
 ]
 
 #: Above this payload we compare a central window instead of the whole image.
@@ -123,7 +126,7 @@ def test_hdu_inventory_matches_astropy(source: dict[str, Any]) -> None:
                 fits.PrimaryHDU: "IMAGE",
                 fits.ImageHDU: "IMAGE",
                 fits.CompImageHDU: "IMAGE",
-                fits.GroupsHDU: "IMAGE",
+                fits.GroupsHDU: "RANDOM_GROUPS",
                 fits.BinTableHDU: "BINARY_TABLE",
                 fits.TableHDU: "ASCII_TABLE",
             }.get(type(hdu))
@@ -177,11 +180,13 @@ def test_image_pixels_match_astropy(source: dict[str, Any]) -> None:
         pytest.skip("multi-file source")
     size = Path(path).stat().st_size
     with fits.open(path) as hdul:
+        # Random groups are not an image (torchfits returns RandomGroups);
+        # test_corpus_bitexact.py compares them.
         image_indices = [
             index
             for index, hdu in enumerate(hdul)
             if hdu.header.get("NAXIS", 0) > 0
-            and not isinstance(hdu, fits.BinTableHDU | fits.TableHDU)
+            and not isinstance(hdu, fits.BinTableHDU | fits.TableHDU | fits.GroupsHDU)
         ]
         if not image_indices:
             pytest.skip("no image HDU")
@@ -346,8 +351,18 @@ def test_table_values_match_astropy(source: dict[str, Any]) -> None:
             for start, stop in windows:
                 arrow = tf_table.read(str(path), hdu=index, row_slice=(start, stop))
                 assert arrow.num_rows == stop - start
-                for name in data.columns.names:
-                    expected = _normalize_expected_column(data[name][start:stop])
+                for col_index, name in enumerate(data.columns.names, start=1):
+                    raw = data[name][start:stop]
+                    tnull = hdu.header.get(f"TNULL{col_index}")
+                    if (
+                        tnull is not None
+                        and not isinstance(raw, np.ma.MaskedArray)
+                        and getattr(raw, "dtype", np.dtype("O")).kind in "iu"
+                    ):
+                        # FITS_rec leaves TNULL sentinels in place; torchfits
+                        # (like astropy's Table) reports them as nulls.
+                        raw = np.ma.masked_equal(raw, tnull)
+                    expected = _normalize_expected_column(raw)
                     column = arrow[name]
                     if (
                         pa.types.is_integer(column.type)
@@ -393,8 +408,10 @@ def test_numeric_columns_agree_with_fitsio(source: dict[str, Any]) -> None:
                 if name not in torch_cols or name not in table.dtype.names:
                     continue
                 expected = np.asarray(table[name])
-                if expected.dtype.kind not in "iuf":
-                    continue
+                if expected.dtype.kind not in "iuf" or not hasattr(
+                    torch_cols[name], "numpy"
+                ):
+                    continue  # variable-length cells: test_corpus_bitexact.py
                 got = torch_cols[name].numpy()
                 assert got.shape == expected.shape, (index, name, got.shape)
                 compared += 1

@@ -4,9 +4,7 @@ Test caching functionality.
 
 import os
 import tempfile
-import warnings
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -18,9 +16,9 @@ import torchfits
 class TestCaching:
     """Test file caching functionality."""
 
-    def create_test_fits(self, shape=(100, 100)):
+    def create_test_fits(self, shape=(100, 100), dtype=np.float32):
         """Create a test FITS file."""
-        data = np.random.normal(0, 1, shape).astype(np.float32)
+        data = np.random.normal(0, 1, shape).astype(dtype)
 
         with tempfile.NamedTemporaryFile(suffix=".fits", delete=False) as f:
             from astropy.io import fits
@@ -215,107 +213,41 @@ class TestCaching:
                 os.unlink(path)
             torchfits.clear_file_cache()
 
-    def test_cold_nommap_heuristic_with_cache_enabled_int16(self):
-        """Large int16 images should prefer non-mmap even when cache is enabled."""
-        import torchfits.io
-
-        with tempfile.NamedTemporaryFile(suffix=".fits", delete=False) as f:
-            from astropy.io import fits
-
-            data = np.arange(1024 * 1024, dtype=np.int16).reshape(1024, 1024)
-            fits.PrimaryHDU(data).writeto(f.name, overwrite=True)
-            path = f.name
-
-        try:
-            torchfits.clear_file_cache()
-            assert torchfits.io._should_use_cold_nommap(
-                path, 0, cache_capacity=10, mmap=True
-            )
-        finally:
-            if os.path.exists(path):
-                os.unlink(path)
-            torchfits.clear_file_cache()
-
-    def test_cold_nommap_heuristic_float64_and_small_guard(self):
-        """64-bit and sub-1MiB payloads should keep mmap enabled by default."""
-        import torchfits.io
-
-        with tempfile.NamedTemporaryFile(suffix=".fits", delete=False) as f_large:
-            from astropy.io import fits
-
-            large = np.random.randn(1024, 1024).astype(np.float64)  # ~8 MiB payload
-            fits.PrimaryHDU(large).writeto(f_large.name, overwrite=True)
-            large_path = f_large.name
-        with tempfile.NamedTemporaryFile(suffix=".fits", delete=False) as f_small:
-            from astropy.io import fits
-
-            small = np.random.randn(128, 128).astype(np.float64)  # <1 MiB payload
-            fits.PrimaryHDU(small).writeto(f_small.name, overwrite=True)
-            small_path = f_small.name
-
-        try:
-            torchfits.clear_file_cache()
-            assert not torchfits.io._should_use_cold_nommap(
-                large_path, 0, cache_capacity=10, mmap=True
-            )
-            assert not torchfits.io._should_use_cold_nommap(
-                small_path, 0, cache_capacity=10, mmap=True
-            )
-        finally:
-            for path in (large_path, small_path):
-                if os.path.exists(path):
-                    os.unlink(path)
-            torchfits.clear_file_cache()
-
-    def test_read_mmap_auto_defaults_to_false_for_compressed(self, monkeypatch):
-        """`mmap='auto'` should disable mmap for compressed HDUs."""
-        import torchfits.io
+    @staticmethod
+    def _record_native_mmap(monkeypatch):
+        """Stub the native full-image readers; return the use_mmap they get."""
         import torchfits._C as cpp
 
-        if not hasattr(cpp, "read_full_cached"):
-            pytest.skip("read_full_cached unavailable in this build")
-
-        filepath, _ = self.create_test_fits()
         observed = []
 
-        monkeypatch.setattr(
-            torchfits.io,
-            "_get_image_meta",
-            lambda path, hdu: (-32, 2, (64, 64), 1.0, 0.0, True),
-        )
-        monkeypatch.setattr(
-            torchfits.io,
-            "_should_use_cold_nommap",
-            lambda *args, **kwargs: (_ for _ in ()).throw(
-                AssertionError(
-                    "cold nommap heuristic should not run for compressed auto mode"
-                )
-            ),
-        )
-        monkeypatch.setattr(
-            cpp,
-            "read_full_cached",
-            lambda path, hdu, use_mmap: (
-                observed.append(bool(use_mmap)),
-                torch.zeros((8, 8), dtype=torch.float32),
-            )[1],
-        )
-        monkeypatch.setattr(
-            cpp,
-            "read_full",
-            lambda path, hdu, use_mmap: (
-                observed.append(bool(use_mmap)),
-                torch.zeros((8, 8), dtype=torch.float32),
-            )[1],
-        )
+        def fake_read(path, hdu, use_mmap):
+            observed.append(bool(use_mmap))
+            return torch.zeros((4, 4), dtype=torch.float32)
 
+        monkeypatch.setattr(cpp, "read_full", fake_read)
+        if hasattr(cpp, "read_full_cached"):
+            monkeypatch.setattr(cpp, "read_full_cached", fake_read)
+        return observed
+
+    # The images the removed mmap="auto" heuristic resolved each way: it mapped
+    # every file under 1 MiB and BITPIX 64/-64 images, and read large
+    # BITPIX 16/32/-32 images without mapping. torchfits 1.4.0rc4 measured a
+    # map as no faster than a plain read, so "auto" never maps any of them and
+    # only an explicit mmap=True maps.
+    _MMAP_POLICY_IMAGES = [
+        pytest.param((100, 100), np.float32, id="small-float32"),
+        pytest.param((1024, 1024), np.float64, id="large-float64"),
+        pytest.param((1024, 1024), np.int16, id="large-int16"),
+    ]
+
+    @pytest.mark.parametrize(("shape", "dtype"), _MMAP_POLICY_IMAGES)
+    def test_read_mmap_auto_reads_without_mmap(self, monkeypatch, shape, dtype):
+        """`mmap='auto'` must reach the native reader with use_mmap=False."""
+        filepath, _ = self.create_test_fits(shape, dtype)
         try:
-            out = torchfits.read(
-                filepath,
-                hdu=0,
-                mmap="auto",
-                cache_capacity=10,
-            )
+            torchfits.clear_file_cache()
+            observed = self._record_native_mmap(monkeypatch)
+            out = torchfits.read(filepath, hdu=0, mmap="auto", cache_capacity=10)
 
             assert isinstance(out, torch.Tensor)
             assert observed == [False]
@@ -324,95 +256,14 @@ class TestCaching:
                 os.unlink(filepath)
             torchfits.clear_file_cache()
 
-    def test_read_mmap_true_is_explicit_override(self, monkeypatch):
-        """`mmap=True` must stay enabled for compressed metadata reads."""
-        import torchfits.io
-        import torchfits._C as cpp
-
-        if not hasattr(cpp, "read_full_cached"):
-            pytest.skip("read_full_cached unavailable in this build")
-
-        filepath, _ = self.create_test_fits()
-        observed = []
-
-        monkeypatch.setattr(
-            torchfits.io,
-            "_get_image_meta",
-            lambda path, hdu: (-32, 2, (64, 64), 1.0, 0.0, True),
-        )
-        monkeypatch.setattr(
-            torchfits.io,
-            "_should_use_cold_nommap",
-            lambda *args, **kwargs: (_ for _ in ()).throw(
-                AssertionError(
-                    "cold nommap heuristic should not run for explicit mmap=True"
-                )
-            ),
-        )
-        monkeypatch.setattr(
-            cpp,
-            "read_full_cached",
-            lambda path, hdu, use_mmap: (
-                observed.append(bool(use_mmap)),
-                torch.zeros((8, 8), dtype=torch.float32),
-            )[1],
-        )
-        monkeypatch.setattr(
-            cpp,
-            "read_full",
-            lambda path, hdu, use_mmap: (
-                observed.append(bool(use_mmap)),
-                torch.zeros((8, 8), dtype=torch.float32),
-            )[1],
-        )
-
+    @pytest.mark.parametrize(("shape", "dtype"), _MMAP_POLICY_IMAGES)
+    def test_read_mmap_true_is_explicit_override(self, monkeypatch, shape, dtype):
+        """`mmap=True` must still map: only "auto" stopped mapping."""
+        filepath, _ = self.create_test_fits(shape, dtype)
         try:
-            out = torchfits.read(
-                filepath,
-                hdu=0,
-                mmap=True,
-                cache_capacity=10,
-            )
-
-            assert isinstance(out, torch.Tensor)
-            assert observed == [True]
-        finally:
-            if os.path.exists(filepath):
-                os.unlink(filepath)
             torchfits.clear_file_cache()
-
-    def test_read_mmap_auto_uses_direct_mmap(self, monkeypatch):
-        """`mmap='auto'` on a plain uncompressed HDU should use direct mmap."""
-        import torchfits.io
-        import torchfits._C as cpp
-
-        filepath, _ = self.create_test_fits()
-        observed = []
-        monkeypatch.setattr(
-            cpp,
-            "read_full",
-            lambda path, hdu, use_mmap: (
-                observed.append(bool(use_mmap)),
-                torch.zeros((4, 4), dtype=torch.float32),
-            )[1],
-        )
-        if hasattr(cpp, "read_full_cached"):
-            monkeypatch.setattr(
-                cpp,
-                "read_full_cached",
-                lambda path, hdu, use_mmap: (
-                    observed.append(bool(use_mmap)),
-                    torch.zeros((4, 4), dtype=torch.float32),
-                )[1],
-            )
-
-        try:
-            out = torchfits.read(
-                filepath,
-                hdu=0,
-                mmap="auto",
-                cache_capacity=10,
-            )
+            observed = self._record_native_mmap(monkeypatch)
+            out = torchfits.read(filepath, hdu=0, mmap=True, cache_capacity=10)
 
             assert isinstance(out, torch.Tensor)
             assert observed == [True]
@@ -587,9 +438,7 @@ def _fill_all_caches() -> None:
 
     caches.file_cache[("data",)] = None
     caches.image_meta_cache[("meta", 0)] = None
-    caches.header_cards_cache[("meta", 0)] = None
-    caches.cold_nommap_cache[("meta", 0)] = None
-    caches.auto_mmap_cache[("meta", 0)] = None
+    caches.header_cache[("meta", 0)] = None
     caches.hdu_type_cache[("hdu", 0)] = None
     caches.auto_hdu_cache[("auto",)] = None
     caches.cache_stats["hits"] += 7
@@ -598,9 +447,7 @@ def _fill_all_caches() -> None:
 _ALL_CACHES = (
     "file_cache",
     "image_meta_cache",
-    "header_cards_cache",
-    "cold_nommap_cache",
-    "auto_mmap_cache",
+    "header_cache",
     "hdu_type_cache",
     "auto_hdu_cache",
 )
@@ -610,15 +457,7 @@ _ALL_CACHES = (
     ("flags", "preserved"),
     [
         ({"data": False}, ("file_cache",)),
-        (
-            {"meta": False},
-            (
-                "image_meta_cache",
-                "header_cards_cache",
-                "cold_nommap_cache",
-                "auto_mmap_cache",
-            ),
-        ),
+        ({"meta": False}, ("image_meta_cache", "header_cache")),
         ({"hdu_types": False}, ("hdu_type_cache", "auto_hdu_cache")),
     ],
 )

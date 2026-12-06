@@ -75,7 +75,7 @@ def source_files(source: dict[str, Any]) -> list[Path]:
         return astropy_files()
     if kind == "local":
         return [REPO_ROOT / source["path"]]
-    if kind == "https":
+    if kind in ("https", "synthetic"):
         return [data_root() / source["id"] / source["filename"]]
     raise ValueError(f"unknown corpus kind {kind!r} in {source['id']}")
 

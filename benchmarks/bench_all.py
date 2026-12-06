@@ -114,6 +114,22 @@ def _parse_args() -> argparse.Namespace:
         "--keep-temp", action="store_true", help="Keep temporary fixture files"
     )
     parser.add_argument(
+        "--ci-target",
+        type=float,
+        default=None,
+        help=(
+            "Adaptive timing: keep sampling each case until the 95%% CI "
+            "half-width of every median is below this fraction (e.g. 0.03) "
+            "or --case-budget is spent; the profile's runs become a minimum"
+        ),
+    )
+    parser.add_argument(
+        "--case-budget",
+        type=float,
+        default=2.0,
+        help="Adaptive timing: seconds of timed calls per interleaved set",
+    )
+    parser.add_argument(
         "--no-gpu",
         action="store_true",
         help="Skip GPU transport rows even when CUDA/MPS is available",
@@ -265,6 +281,10 @@ def main() -> int:
     if not hasattr(args, "gpu_only"):
         args.gpu_only = False
     _apply_suite(args)
+    if args.ci_target is not None:
+        # Environment, so the isolated table subprocess inherits it.
+        os.environ["TORCHFITS_BENCH_CI_TARGET"] = str(args.ci_target)
+        os.environ["TORCHFITS_BENCH_CASE_BUDGET_S"] = str(args.case_budget)
     scope = _resolve_scope(args)
     scopes = _scopes_from_scope(scope)
     mmap_settings = _resolve_mmap_settings(args)

@@ -63,9 +63,12 @@ def test_truncated_image_data_raises_not_zeros(tmp_path):
     with open(path, "rb+") as fh:
         fh.truncate(2880 + 100)  # header only + a sliver of data
 
-    # Must raise a clean CFITSIO I/O error, never return zeros-as-data.
-    with pytest.raises(RuntimeError, match="108|read"):
-        torchfits.read_tensor(path, mmap=False)
+    # Must raise a clean error, never return zeros-as-data. Since the
+    # torchfits RC the declared data extent is checked against the file size
+    # before reading, on both the buffered and the mmap path.
+    for mmap in (False, True):
+        with pytest.raises(RuntimeError, match="truncated"):
+            torchfits.read_tensor(path, mmap=mmap)
 
 
 def test_truncated_table_mmap_raises(tmp_path):

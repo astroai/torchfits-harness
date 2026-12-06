@@ -8,6 +8,10 @@ the surviving column came back as a null tensor (``None`` in Python), while
 A full read and ``columns=["A"]`` must agree, and both return the first card:
 name lookup and row updates already resolve a repeated ``TTYPE`` that way.
 
+Since the torchfits RC the repeated column is no longer dropped: it reads back
+as ``COL<n>`` (its 1-based position) on every path, so its data stays
+reachable (torchfits docs, "Upgrading from 1.3" / Column names).
+
 The fixture patches the on-disk card on purpose. astropy re-syncs ``TTYPE``
 from ``ColDefs`` during ``writeto``, so building the file with astropy and then
 poking ``hdu.header["TTYPE2"]`` yields an ordinary two-name table — such a test
@@ -57,11 +61,17 @@ def test_duplicate_ttype_column_is_not_null(tmp_path, mmap):
     path = _duplicate_ttype_file(tmp_path / "dup.fits")
     res = torchfits.table.read_torch(path, mmap=mmap)
 
-    assert list(res) == ["A"]
+    assert list(res) == ["A", "COL2"]
     assert res["A"] is not None, "duplicate TTYPE returned a null column"
     assert torch.is_tensor(res["A"])
     # First TTYPE wins, same column columns=["A"] and update_rows see.
     assert res["A"].tolist() == [1, 2]
+    # The repeated card is renamed by position, not dropped or merged.
+    assert torch.is_tensor(res["COL2"])
+    assert res["COL2"].tolist() == [3, 4]
+    assert torchfits.table.read_torch(path, columns=["COL2"], mmap=mmap)[
+        "COL2"
+    ].tolist() == [3, 4]
 
 
 def test_duplicate_ttype_does_not_break_table_read(tmp_path):

@@ -57,6 +57,13 @@ def test_read_batch_hdus_short_batch_result_falls_back_per_hdu(tmp_path, mmap):
 
 
 def _fallback_kwargs(cpp, handle, read_header, **overrides):
+    # The fallback classifies "this reader cannot serve the table" by the
+    # native exception type (``_C.TableReaderUnsupportedError``, a
+    # RuntimeError) since the torchfits RC. A bare Mock would hand it a Mock
+    # instead of a type, so the faked module carries the real class.
+    import torchfits._C as native
+
+    cpp.TableReaderUnsupportedError = native.TableReaderUnsupportedError
     kwargs = dict(
         cpp_module=cpp,
         path="a.fits",

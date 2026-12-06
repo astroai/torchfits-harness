@@ -105,7 +105,7 @@ def test_header_key_extraction_and_missing_keys() -> None:
     for key in keys:
         assert got[key] == expected[key], key
     # read_keys is strict by design: it raises instead of inventing a value.
-    with pytest.raises(RuntimeError, match="keyword not found"):
+    with pytest.raises(RuntimeError, match=r"(?i)keyword\b.*not found"):
         torchfits.read_keys(str(path), ["NOPE_NOT_A_CARD"], hdu=1)
     header = torchfits.read_header(str(path), 1)
     assert header["EXTNAME"] == "COADD"

@@ -1,4 +1,4 @@
-"""Concurrent reads of the same file across threads (CFITSIO §4 Option A).
+"""Concurrent reads of the same file across threads.
 
 Regression guard for sharing one cached ``fitsfile*`` across threads. Each read
 path now opens a private per-call handle, so many threads hitting the same file

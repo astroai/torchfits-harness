@@ -553,34 +553,25 @@ class TestMakeLoader:
         # Custom collate returns a tensor (not the default tuple)
         assert isinstance(batch, torch.Tensor)
 
-    def test_remote_files_download_once(self, tmp_path, monkeypatch):
+    def test_remote_files_download_once(self, tmp_path, fits_http):
         """A remote URL listed twice is fetched once and served from the cache.
 
         Since torchfits 1.3.1 ``make_loader`` is a plain DataLoader factory; the
         remote prefetch belongs to the dataset, so that is what is exercised.
+        The file is served by a loopback HTTP server, which counts the fetches.
         """
-        from unittest import mock
-
         import torchfits
 
-        monkeypatch.setenv("TORCHFITS_REMOTE_CACHE", str(tmp_path / "remote_cache"))
         source = tmp_path / "served.fits"
         torchfits.write_tensor(str(source), torch.ones(3, 3), overwrite=True)
-        body = source.read_bytes()
-        url = "https://archive.example.org/tiles/map-tile.fits"
-        calls: list[str] = []
+        server = fits_http({"/tiles/map-tile.fits": source.read_bytes()})
+        url = server.url("tiles/map-tile.fits")
 
-        def _mock_download(u, dest):
-            calls.append(u)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(body)  # real FITS bytes: torchfits refuses others
-            return dest
-
-        with mock.patch("torchfits.data.remote._download", side_effect=_mock_download):
-            ds = FitsImageDataset([url, url])
-            batches = list(make_loader(ds, batch_size=1, shuffle=False))
+        ds = FitsImageDataset([url, url])
+        batches = list(make_loader(ds, batch_size=1, shuffle=False))
         assert len(batches) == 2
-        assert calls == [url]
+        assert torch.equal(batches[0][0].reshape(3, 3), torch.ones(3, 3))
+        assert len(server.gets()) == 1, server.gets()
 
     def test_drop_last(self, temp_image_dir):
         """TS-011: the fixture is 8 files, so batch_size=6 leaves a short tail.
@@ -778,25 +769,55 @@ class TestMultiWorkerDataLoader:
 
 
 def test_filtered_table_dataset_forwards_mmap_false(tmp_path, monkeypatch):
-    """where= used to call table.read without mmap, so mmap=False still mapped."""
+    """where= used to call table.read without mmap, so mmap=False still mapped.
+
+    The filtered eager read now goes through the native reader directly
+    (``_C.read_fits_table``; ``table.read`` only as the pyarrow fallback), so
+    every table read the dataset issues is spied on: none may map the file,
+    and the predicate must still select the right rows.
+    """
     import torchfits
+    import torchfits._C as cpp
     from astropy.io import fits
 
     path = tmp_path / "cat.fits"
-    col = np.array([1.0, 2.0, 3.0], dtype=np.float32)
+    col = np.array([1.0, -2.0, 3.0], dtype=np.float32)
     fits.BinTableHDU.from_columns(
         [fits.Column(name="V", format="E", array=col)]
     ).writeto(path)
-    seen: dict[str, object] = {}
-    real = torchfits.table.read
+    seen: list[tuple[str, object]] = []
 
-    def spy(*args, **kwargs):
-        seen["mmap"] = kwargs.get("mmap")
-        return real(*args, **kwargs)
+    def spy_native(name, mmap_pos):
+        real = getattr(cpp, name)
 
-    monkeypatch.setattr("torchfits.table.read", spy)
-    FitsTableDataset(str(path), hdu=1, where="V > 0", mmap=False)
-    assert seen["mmap"] is False
+        def spy(*args, **kwargs):
+            seen.append((name, kwargs.get("mmap", args[mmap_pos])))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(cpp, name, spy)
+
+    # (path, hdu, columns, mmap) / (path, hdu, columns, start, n, mmap)
+    spy_native("read_fits_table", 3)
+    spy_native("read_fits_table_rows", 5)
+
+    def no_filtered_scan(*args, **kwargs):  # mmap-only native predicate scan
+        seen.append(("read_fits_table_filtered", True))
+        raise AssertionError("mmap=False reached the mmap predicate scan")
+
+    monkeypatch.setattr(cpp, "read_fits_table_filtered", no_filtered_scan)
+    real_read = torchfits.table.read
+
+    def spy_read(*args, **kwargs):
+        seen.append(("table.read", kwargs.get("mmap")))
+        return real_read(*args, **kwargs)
+
+    monkeypatch.setattr("torchfits.table.read", spy_read)
+    ds = FitsTableDataset(str(path), hdu=1, where="V > 0", mmap=False)
+
+    assert seen, "FitsTableDataset issued no table read"
+    assert all(mmap is False for _name, mmap in seen), seen
+    assert len(ds) == 2
+    assert [float(ds[i][0]["V"]) for i in range(len(ds))] == [1.0, 3.0]
 
 
 def test_table_spectrum_forwards_mmap_false(tmp_path, monkeypatch):

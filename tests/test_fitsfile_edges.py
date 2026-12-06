@@ -133,15 +133,24 @@ def test_handle_read_returns_open_time_snapshot_after_replace(tmp_path):
 
 
 def test_subset_reader_refuses_replaced_file_bytes(tmp_path):
-    """A SubsetReader whose lazy mmap cannot be established at open time must
-    still never serve pixels from a file that replaced the path afterwards
-    (r9b-04). The original generation is truncated here, so the honest outcome
-    is a typed read error — not the replacement's bytes."""
+    """A SubsetReader must never serve pixels from a file that replaced the
+    path after it was opened (r9b-04).
+
+    The original generation here is truncated, so its pixels cannot be read
+    at all. 1.3 opened it (the lazy mmap failed and fell back) and the honest
+    outcome was a typed error on the first read; since the torchfits RC the
+    declared data extent is checked at open, so the constructor refuses it.
+    Either way the replacement's bytes (all 7) must never come back.
+    """
     path = tmp_path / "sub_snap.fits"
     afits.PrimaryHDU(data=np.ones((100, 100), dtype=np.int16)).writeto(path)
     with open(path, "rb+") as fh:
-        fh.truncate(2880)  # header only: mmap init must fall back
-    reader = _cpp.SubsetReader(str(path), 0)
+        fh.truncate(2880)  # header only: no pixels of this generation exist
+    try:
+        reader = _cpp.SubsetReader(str(path), 0)
+    except RuntimeError as exc:
+        assert "truncated" in str(exc)
+        return
     try:
         new_path = tmp_path / "sub_snap_new.fits"
         afits.PrimaryHDU(data=np.full((200, 200), 7, dtype=np.int16)).writeto(new_path)
@@ -152,6 +161,24 @@ def test_subset_reader_refuses_replaced_file_bytes(tmp_path):
             reader.read(0, 0, 4, 4)
     finally:
         reader.close()
+
+
+def test_subset_reader_keeps_open_time_snapshot_after_replace(tmp_path):
+    """The complete-file side of r9b-04: a reader opened on an intact file
+    keeps returning that generation's pixels after the path is replaced."""
+    path = tmp_path / "sub_snap_ok.fits"
+    afits.PrimaryHDU(data=np.ones((100, 100), dtype=np.int16)).writeto(path)
+    reader = _cpp.SubsetReader(str(path), 0)
+    try:
+        new_path = tmp_path / "sub_snap_ok_new.fits"
+        afits.PrimaryHDU(data=np.full((200, 200), 7, dtype=np.int16)).writeto(new_path)
+        os.replace(new_path, path)
+        _cpp.clear_shared_read_meta_cache()
+        got = np.asarray(reader.read(0, 0, 4, 4))
+    finally:
+        reader.close()
+    assert got.shape == (4, 4)
+    assert np.all(got == 1), got
 
 
 def test_zero_pixel_image_and_empty_box_shapes(tmp_path):

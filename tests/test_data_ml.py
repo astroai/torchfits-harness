@@ -770,17 +770,15 @@ class TestSpectrumIterableLabelIntegrity:
         )
         assert sorted(int(label) for _, label in ds) == [1, 2]
 
-    def test_label_key_resolves_remote_through_cache(self, tmp_path):
+    def test_label_key_resolves_remote_through_cache(self, tmp_path, fits_http):
         """``label_key=`` must read headers from the cached local copy.
 
         It used to hand the raw remote URI straight to ``read_keys``: vos/URL
         spectra failed at construction (and HTTP fetched the file once via
-        CFITSIO and again via ``resolve_local_path``).
+        CFITSIO and again via ``resolve_local_path``). The spectrum is served
+        over loopback HTTP, which counts the fetches: one download serves the
+        label and the flux.
         """
-        import shutil
-        from unittest import mock
-
-        import torchfits.data.remote as remote
         from torchfits.data import FitsSpectrumDataset
 
         fixture = tmp_path / "spec.fits"
@@ -794,29 +792,21 @@ class TestSpectrumIterableLabelIntegrity:
                 ),
             ]
         ).writeto(str(fixture), overwrite=True)
+        server = fits_http({"/spec.fits": fixture.read_bytes()})
+        url = server.url("spec.fits")
 
-        calls: list[str] = []
-
-        def _serve(url, dest):
-            calls.append(url)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(fixture, dest)
-            return dest
-
-        url = "vos://vos.test!spec.fits"
-        with mock.patch.object(remote, "_download", side_effect=_serve):
-            ds = FitsSpectrumDataset(
-                [url],
-                hdu="FLUX",
-                row=0,
-                label_key="CLASS",
-                cache_dir=tmp_path / "cache",
-            )
-            payload, label = ds[0]
+        ds = FitsSpectrumDataset(
+            [url],
+            hdu="FLUX",
+            row=0,
+            label_key="CLASS",
+            cache_dir=tmp_path / "cache",
+        )
+        payload, label = ds[0]
 
         assert payload["flux"].shape == (8,)
         assert int(label) == 3
-        assert calls == [url]
+        assert len(server.gets()) == 1, server.gets()
 
 
 class TestTableColumnSpectrumContract:

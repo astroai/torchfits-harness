@@ -1,9 +1,10 @@
 """Subset vs HTTP Range cutout parity, incl. the blank-nulval BLANK rule.
 
-Same file via the local subset reader and via a mocked HTTP Range fetch must
-agree bitwise (r4a-07). Scaled/BLANK/unsigned-convention images are refused by
-the Range path so the CFITSIO fallback applies the blank-nulval rules. The
-Range header walk happens exactly once per open (r4a-03) and malformed prior
+Same file via the local subset reader and via HTTP Range reads of a loopback
+server must agree bitwise (r4a-07), scaled/BLANK/unsigned-convention images
+included: torchfits 1.3 refused those on the Range path so CFITSIO applied
+the blank-nulval rules, 1.4 reads them partially through the same local
+reader. The header walk happens once per open (r4a-03) and malformed prior
 HDUs fall back cleanly (r4a-08).
 """
 
@@ -15,17 +16,17 @@ import torch
 from astropy.io import fits as afits
 
 import torchfits
-from torchfits._io_engine import http_subset
-from torchfits._io_engine.http_subset import HttpRangeUnsupported, read_subset_http
 
 
-def _serve_payload(monkeypatch, payload: bytes) -> None:
-    """Mock http_read_range with inclusive-end Range semantics."""
+@pytest.fixture
+def serve(fits_http):
+    """Serve *payload* over loopback HTTP; return its URL (``serve.server``)."""
 
-    def fake(url, start, end):
-        return payload[start : end + 1]
+    def start(payload: bytes, name: str = "remote.fits") -> str:
+        start.server = fits_http({f"/{name}": payload})
+        return start.server.url(name)
 
-    monkeypatch.setattr(http_subset, "http_read_range", fake)
+    return start
 
 
 def _write_image(tmp_path, data, name="img.fits", **cards) -> str:
@@ -36,8 +37,6 @@ def _write_image(tmp_path, data, name="img.fits", **cards) -> str:
     hdu.writeto(path, overwrite=True)
     return path
 
-
-URL = "http://example.com/remote.fits"
 
 # (x1, y1, x2, y2): interior, band, zero-width, zero-height, clamped overhang,
 # inverted x, y overhang past NAXIS2.
@@ -58,21 +57,39 @@ WINDOWS = [
     "dtype",
     [np.uint8, np.int16, np.int32, np.int64, np.float32, np.float64],
 )
-def test_range_cutout_matches_local_subset_bitwise(tmp_path, monkeypatch, dtype):
-    """Raw unscaled 2D images: Range cutout == local subset, bitwise (r4a-07)."""
+def test_range_cutout_matches_local_subset_bitwise(tmp_path, serve, dtype):
+    """Raw unscaled 2D images: Range cutout == local subset, bitwise (r4a-07).
+
+    Every window gets the same answer -- the same tensor or the same
+    exception type -- from the URL as from the local file.
+    """
     data = np.arange(4 * 6, dtype=dtype).reshape(4, 6)
     if np.issubdtype(dtype, np.floating):
         data = (data * 0.5).astype(dtype)
     path = _write_image(tmp_path, data)
-    payload = open(path, "rb").read()
-    _serve_payload(monkeypatch, payload)
+    url = serve(open(path, "rb").read())
 
     for x1, y1, x2, y2 in WINDOWS:
-        local = torchfits.read_subset(path, 0, x1, y1, x2, y2)
-        remote = read_subset_http(URL, 0, x1, y1, x2, y2)
-        assert local.dtype == remote.dtype, (dtype, x1, y1, x2, y2)
-        assert local.shape == remote.shape, (dtype, x1, y1, x2, y2)
-        assert torch.equal(local, remote), (dtype, x1, y1, x2, y2)
+        _assert_same_answer(path, url, (x1, y1, x2, y2), dtype)
+
+
+def _assert_same_answer(path, url, window, label) -> None:
+    def cut(target):
+        try:
+            return torchfits.read_subset(target, 0, *window)
+        except Exception as exc:  # noqa: BLE001 - compared below
+            return exc
+
+    local, remote = cut(path), cut(url)
+    if isinstance(local, Exception):
+        assert isinstance(remote, type(local)), (label, window, local, remote)
+        return
+    assert not isinstance(remote, Exception), (label, window, remote)
+    assert local.dtype == remote.dtype, (label, window)
+    assert local.shape == remote.shape, (label, window)
+    # equal_nan: a BLANK pixel is NaN on both sides.
+    assert torch.equal(local.isnan(), remote.isnan()), (label, window)
+    assert torch.equal(local.nan_to_num(0), remote.nan_to_num(0)), (label, window)
 
 
 def test_blank_subset_is_nan_float_and_matches_full_read(tmp_path):
@@ -92,11 +109,16 @@ def test_blank_subset_is_nan_float_and_matches_full_read(tmp_path):
     assert np.isnan(full.numpy()[0, 0]) and np.isnan(full.numpy()[3, 5])
 
 
-def test_range_refuses_scaled_blank_and_unsigned_conventions(tmp_path, monkeypatch):
-    """HTTP Range treats BLANK/scale/unsigned conventions as scaled and
-    refuses: the CFITSIO fallback owns nulval and dtype conventions (r4a-07)."""
+def test_range_cutouts_keep_scaled_blank_and_unsigned_conventions(tmp_path, serve):
+    """BLANK, BSCALE/BZERO and the unsigned conventions give the local
+    reader's dtype and values (NaN for BLANK) over HTTP too (r4a-07).
+
+    torchfits 1.3 met this by refusing such images on the Range path (the
+    full-file fallback then applied the conventions); 1.4.0 reads them
+    partially. Either way a remote cutout must equal the local one.
+    """
     cases = {
-        "blank": (np.arange(8, dtype=np.int16).reshape(2, 4), {"BLANK": -32768}),
+        "blank": (np.arange(8, dtype=np.int16).reshape(2, 4), {"BLANK": 3}),
         "bscale": (np.arange(8, dtype=np.int16).reshape(2, 4), {"BSCALE": 2.0}),
         "bzero": (np.arange(8, dtype=np.int16).reshape(2, 4), {"BZERO": 0.5}),
         "uint16": (np.arange(8, dtype=np.uint16).reshape(2, 4), {}),
@@ -104,50 +126,47 @@ def test_range_refuses_scaled_blank_and_unsigned_conventions(tmp_path, monkeypat
     }
     for name, (data, cards) in cases.items():
         path = _write_image(tmp_path, data, name=f"{name}.fits", **cards)
-        _serve_payload(monkeypatch, open(path, "rb").read())
-        with pytest.raises(HttpRangeUnsupported):
-            read_subset_http(URL, 0, 0, 0, 2, 2)
+        url = serve(open(path, "rb").read(), name=f"{name}.fits")
+        for window in [(0, 0, 2, 2), (1, 0, 4, 2), (0, 1, 4, 2)]:
+            _assert_same_answer(path, url, window, name)
+    # The BLANK pixel really is a null in the remote answer.
+    blank_url = serve(open(tmp_path / "blank.fits", "rb").read(), name="b2.fits")
+    assert torch.isnan(torchfits.read_subset(blank_url, 0, 3, 0, 4, 1)).all()
 
 
-def _counting_locate(monkeypatch) -> list:
-    calls: list = []
-    real = http_subset.locate_uncompressed_2d
-
-    def counted(url, hdu):
-        calls.append((url, hdu))
-        return real(url, hdu)
-
-    monkeypatch.setattr(http_subset, "locate_uncompressed_2d", counted)
-    return calls
+@pytest.fixture
+def revalidate_every_use(monkeypatch):
+    """No warm-entry grace period: a header walk would show as a request."""
+    monkeypatch.setenv("TORCHFITS_RANGE_CACHE_TTL", "0")
 
 
-def test_public_read_subset_walks_headers_once(tmp_path, monkeypatch):
+def test_public_read_subset_walks_headers_once(tmp_path, serve, revalidate_every_use):
     """One public cutout = one HDU header walk (r4a-03; was open-walk +
     per-cutout walk)."""
     data = np.arange(4 * 6, dtype=np.int16).reshape(4, 6)
     path = _write_image(tmp_path, data)
-    _serve_payload(monkeypatch, open(path, "rb").read())
-    calls = _counting_locate(monkeypatch)
+    url = serve(open(path, "rb").read())
 
-    cut = torchfits.read_subset(URL, 0, 0, 0, 2, 2)
+    cut = torchfits.read_subset(url, 0, 0, 0, 2, 2)
     assert cut.shape == (2, 2)
-    assert len(calls) == 1
+    assert len(serve.server.gets()) == 1, serve.server.gets()
 
 
-def test_open_subset_reader_walks_headers_once_for_many_cutouts(tmp_path, monkeypatch):
+def test_open_subset_reader_walks_headers_once_for_many_cutouts(
+    tmp_path, serve, revalidate_every_use
+):
     """A persistent reader walks once at open and never again per cutout
     (r4a-03; was one walk per cutout on top of the open walk)."""
     data = np.arange(4 * 6, dtype=np.float32).reshape(4, 6)
     path = _write_image(tmp_path, data)
-    _serve_payload(monkeypatch, open(path, "rb").read())
-    calls = _counting_locate(monkeypatch)
+    url = serve(open(path, "rb").read())
 
-    with torchfits.open_subset_reader(URL, hdu=0) as reader:
+    with torchfits.open_subset_reader(url, hdu=0) as reader:
         for window in [(0, 0, 2, 2), (1, 1, 4, 3), (2, 0, 6, 4)]:
             cut = reader.read_subset(*window)
             x1, y1, x2, y2 = window
             assert torch.equal(cut, torchfits.read_subset(path, 0, x1, y1, x2, y2))
-    assert len(calls) == 1
+    assert len(serve.server.gets()) == 1, serve.server.gets()
 
 
 def _header_block(cards: list[str]) -> bytes:
@@ -157,9 +176,12 @@ def _header_block(cards: list[str]) -> bytes:
 
 
 @pytest.mark.parametrize("malformed", ["missing_bitpix", "garbage_naxis1"])
-def test_malformed_prior_hdu_falls_back_not_raw_error(tmp_path, monkeypatch, malformed):
-    """Hostile/truncated cards in a prior HDU must raise HttpRangeUnsupported
-    (full-file fallback), never leak KeyError/ValueError (r4a-08)."""
+def test_malformed_prior_hdu_falls_back_not_raw_error(
+    tmp_path, monkeypatch, serve, malformed
+):
+    """Hostile/truncated cards in a prior HDU must send the read to the
+    full-file path, never leak KeyError/ValueError (r4a-08). The full-file
+    path is pointed at a local file so the answer shows the route taken."""
     if malformed == "missing_bitpix":
         bad = _header_block(
             [
@@ -191,7 +213,18 @@ def test_malformed_prior_hdu_falls_back_not_raw_error(tmp_path, monkeypatch, mal
         )
         + (np.zeros((2, 2), dtype=">i2")).tobytes()
     )
-    _serve_payload(monkeypatch, bad + target)
+    url = serve(bad + target)
+    fallback = str(tmp_path / "fallback.fits")
+    afits.HDUList(
+        [afits.PrimaryHDU(), afits.ImageHDU(np.full((2, 2), 7, dtype=np.int16))]
+    ).writeto(fallback)
+    calls: list[str] = []
 
-    with pytest.raises(HttpRangeUnsupported):
-        read_subset_http(URL, 1, 0, 0, 2, 2)
+    def resolve(u, *args, **kwargs):
+        calls.append(u)
+        return fallback
+
+    monkeypatch.setattr("torchfits.data.remote.resolve_local_path", resolve)
+    out = torchfits.read_subset(url, 1, 0, 0, 2, 2)
+    assert calls == [url]
+    assert out.flatten().tolist() == [7, 7, 7, 7]

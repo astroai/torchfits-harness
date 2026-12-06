@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "torchfits-harness"
 version = "0.1.0"
-description = "Benchmarks, upstream parity, and migration notes for torchfits"
+description = "Benchmarks, upstream parity and scorecards for torchfits"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

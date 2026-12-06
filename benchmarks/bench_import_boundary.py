@@ -37,10 +37,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-# Metadata no longer touches the torch-linked extension at all: it goes
-# through libtorchfits_core, which has no libtorch in its dependency list. These
-# budgets are the real cold-start numbers for that path plus a margin; see
-# docs/benchmarks.md for the measured table they are derived from.
+# Metadata goes through libtorchfits_core and never imports torch. These
+# budgets are the cold-start numbers measured for that path on torchfits 1.3.0
+# (macOS arm64, 2026-10-22) plus a margin.
 #
 # ``_core`` itself is the floor: a bare dlopen of the library plus the probe.
 # Anything above it is Python-level overhead, which is what these gate.
@@ -49,8 +48,8 @@ _METADATA_BUDGET_MS = 120.0
 # medians up to 541 ms. Budget is set from the slow end of that spread, not the
 # fastest sample: a gate that only passes on a good day is not a gate.
 _ARROW_BUDGET_MS = 600.0
-# table.read still reaches the raw reader through torchfits._C, whose import
-# preloads torch; measured 842-863 ms in that state. When the raw reader moves
+# On 1.3.0 table.read reached the raw reader through torchfits._C, whose
+# import preloaded torch; measured 842-863 ms in that state. When the raw reader moves
 # to libtorchfits_core, drop this back to _ARROW_BUDGET_MS.
 _ARROW_RAW_BUDGET_MS = 1000.0
 # Bare ``import torchfits._core`` plus one query: a dlopen of

@@ -1,0 +1,151 @@
+name: Performance gate
+
+# Times a candidate torchfits build against a baseline build on the bounded
+# `gate` suite (benchmarks/ab_cases.py), both interleaved in one session, and
+# fails only on cases the candidate loses beyond the noise floor
+# (docs/benchmarks.md#methodology).
+#
+# - workflow_dispatch: candidate and baseline are pip specs (or wheel URLs);
+#   mode `noise-floor` instead measures this runner class's floor (two A/A
+#   sessions) and uploads the CSV for benchmarks/baselines/.
+# - workflow_call: torchfits calls this with the name of an artifact in its
+#   own run that holds the candidate wheel(s); the Linux x86_64 cp312-abi3
+#   wheel is used.
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Candidate torchfits (pip spec or wheel URL)
+        required: true
+        default: torchfits
+        type: string
+      baseline:
+        description: Baseline torchfits (pip spec or wheel URL)
+        required: true
+        default: torchfits
+        type: string
+      mode:
+        description: gate, or noise-floor (A/A sessions of the candidate)
+        required: true
+        default: gate
+        type: choice
+        options:
+          - gate
+          - noise-floor
+  workflow_call:
+    inputs:
+      wheel-artifact:
+        description: Artifact (in the calling run) holding the candidate wheel
+        required: true
+        type: string
+      baseline:
+        description: Baseline torchfits pip spec (default the latest PyPI release)
+        required: false
+        default: torchfits
+        type: string
+      harness-ref:
+        description: torchfits-harness ref to run
+        required: false
+        default: main
+        type: string
+      budget-seconds:
+        description: Seconds of timing across the whole suite
+        required: false
+        default: 240
+        type: number
+    outputs:
+      result:
+        description: pass or fail
+        value: ${{ jobs.gate.outputs.result }}
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Gate (${{ inputs.mode || 'gate' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      result: ${{ steps.gate.outputs.result }}
+    env:
+      CALLED: ${{ inputs.wheel-artifact != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Called from torchfits, github.repository is the caller's repo.
+          repository: ${{ inputs.wheel-artifact != '' && 'astroai/torchfits-harness' || github.repository }}
+          ref: ${{ inputs.wheel-artifact != '' && inputs.harness-ref || github.sha }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install comparators
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy>=1.26" "astropy>=6.1" "fitsio>=1.4" "pyarrow>=25,<26" "pandas>=2.2" "psutil>=5"
+          pip install -e . --no-deps
+
+      - name: Download the candidate wheel
+        if: env.CALLED == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.wheel-artifact }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Resolve subjects
+        env:
+          DISPATCH_CANDIDATE: ${{ inputs.candidate }}
+          BASELINE: ${{ inputs.baseline }}
+          WHEELS: ${{ runner.temp }}/candidate
+        run: |
+          if [ "$CALLED" = "true" ]; then
+            wheel=$(find "$WHEELS" -name 'torchfits-*-cp312-abi3-*x86_64*.whl' | head -n 1)
+            if [ -z "$wheel" ]; then
+              echo "no Linux x86_64 cp312-abi3 torchfits wheel in the artifact:" >&2
+              find "$WHEELS" -type f >&2
+              exit 1
+            fi
+            echo "CANDIDATE=$wheel" >> "$GITHUB_ENV"
+          else
+            echo "CANDIDATE=$DISPATCH_CANDIDATE" >> "$GITHUB_ENV"
+          fi
+          echo "BASELINE=${BASELINE:-torchfits}" >> "$GITHUB_ENV"
+
+      - name: Run the gate
+        id: gate
+        if: inputs.mode != 'noise-floor'
+        env:
+          BUDGET: ${{ inputs.budget-seconds || 240 }}
+        run: |
+          set +e
+          python scripts/bench_gate.py --candidate "$CANDIDATE" --baseline "$BASELINE" \
+            --total-budget "$BUDGET" --run-id gate
+          rc=$?
+          if [ "$rc" -eq 0 ]; then echo "result=pass" >> "$GITHUB_OUTPUT"; else echo "result=fail" >> "$GITHUB_OUTPUT"; fi
+          exit "$rc"
+
+      - name: Measure the noise floor
+        if: inputs.mode == 'noise-floor'
+        run: |
+          python scripts/bench_noise_floor.py --subject "$CANDIDATE" \
+            -o benchmarks_results/gate-noise-floor-gha-ubuntu-latest.csv \
+            -- --case-budget 12 --total-budget 240 --min-rounds 8
+          cat benchmarks_results/gate-noise-floor-gha-ubuntu-latest.csv >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            benchmarks_results/*/results.csv
+            benchmarks_results/*/samples.csv.gz
+            benchmarks_results/*/meta.json
+            benchmarks_results/*/gate.md
+            benchmarks_results/*/gate_verdicts.csv
+            benchmarks_results/*.csv
+          if-no-files-found: warn
