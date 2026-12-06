@@ -1,0 +1,33 @@
+domain,case_id,operation,mode,mmap_target,base_method,base_library,base_s,cand_s,ratio,ci_lo,ci_hi,ci,floor,floor_src,verdict,note
+remote,fs_stage_large_files,stage,default,auto,shutil,shutil,0.0179059125,0.0104404735,0.5830740823736295,0.5755089390317313,0.6028975998453064,paired,0.05,none,win,
+remote,fs_stage_small_files,stage,default,auto,cp,cp,0.007898833,0.0543422635,6.8797838237623195,6.71280409089834,6.971923640173052,paired,0.05,none,loss,
+remote,http_cutout_plain_cold,cutout,default,auto,fitsio_staged,fitsio_staged,0.185673273,0.060542224,0.3260685990061693,0.3249055235091964,0.3268550547457065,paired,0.05,none,win,
+remote,http_cutout_rice_cold,cutout,default,auto,fitsio_staged,fitsio_staged,0.153410436,0.0493333945,0.321577826035251,0.3198477578837451,0.32342423482243104,paired,0.05,none,win,
+remote,http_cutout_rice_warm,cutout,default,auto,fitsio_staged,fitsio_staged,0.0079911445,0.002948682,0.3689937029670781,0.36163246509150476,0.37457722398649324,paired,0.05,none,win,
+remote,http_fetch_large_cold,fetch,default,auto,fsspec,fsspec,0.184616782,0.184767274,1.0008151588321346,1.0000216307352285,1.0017452647568907,paired,0.05,none,tie,
+remote,http_header_cold,first_byte,default,auto,fsspec,fsspec,0.021843679,0.021919954,1.0034918568433457,1.0011058806282682,1.0067244624863787,paired,0.05,none,tie,
+remote,http_loader_epoch_cold,epoch,default,auto,fitsio_staged,fitsio_staged,0.160665789,0.141025959,0.8777597268147741,0.858042128611988,0.9197421261068021,paired,0.05,none,win,
+remote,http_loader_epoch_warm,epoch,default,auto,fitsio_staged,fitsio_staged,0.00946487,0.008331858,0.8802929147468481,0.8638461273529625,0.9051167412862359,paired,0.05,none,win,
+remote,http_loader_first_batch_cold,first_batch,default,auto,fitsio_staged,fitsio_staged,0.15227042,0.0655354745,0.43038874195001225,0.4198959822668988,0.48452848973945883,paired,0.05,none,win,
+remote,http_mef_ext_cold,read_full,default,auto,fitsio_staged,fitsio_staged,0.101934195,0.072643278,0.7126487632535873,0.705809476182132,0.7222109518792981,paired,0.05,none,win,
+remote,http_read_large_cold,read_full,default,auto,fitsio_staged,fitsio_staged,0.189155419,0.186936297,0.9882682557768322,0.9858412732063969,0.9902607807764504,paired,0.05,none,tie,
+remote,http_read_large_warm,read_full,default,auto,astropy_staged,astropy_staged,0.002560651,0.001709151,0.6674673745074982,0.658168307280075,0.677027454485989,paired,0.05,none,win,
+remote,http_small_files_cold,fetch_many,default,auto,fsspec,fsspec,0.149069123,0.12126326,0.8134700061711306,0.8087573384825926,0.823829405544504,paired,0.05,none,win,
+remote,http_table_columns_cold,projection,default,auto,fitsio_staged,fitsio_staged,0.200777764,0.187449575,0.933617205737982,0.9329483969424514,0.9343805887459335,paired,0.05,none,win,
+remote,http_table_columns_warm,projection,default,auto,astropy_staged,astropy_staged,0.0055135955,0.001634655,0.2964771354735762,0.2881427040718532,0.3025669230649802,paired,0.05,none,win,
+remote,http_table_rows_cold,row_slice,default,auto,fitsio_staged,fitsio_staged,0.187216522,0.044404553,0.23718287534473054,0.23580843766071263,0.23821573290417178,paired,0.05,none,win,
+remote,http_table_where_cold,where,default,auto,fitsio_staged,fitsio_staged,0.195900027,0.18755517,0.9574024714146672,0.9567113793750509,0.9585076995858784,paired,0.05,none,tie,
+remote,pub_cutout_cold,cutout,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,,,,,,,,,skipped,TFH_REMOTE_PUBLIC unset: the public-bucket cases read AWS open data over the internet
+remote,pub_cutout_rice_cold,cutout,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,,,,,,,,,skipped,TFH_REMOTE_PUBLIC unset: the public-bucket cases read AWS open data over the internet
+remote,pub_fetch_cold,fetch,default,auto,s3fs,s3fs,,,,,,,,,skipped,TFH_REMOTE_PUBLIC unset: the public-bucket cases read AWS open data over the internet
+remote,pub_header_cold,first_byte,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,,,,,,,,,skipped,TFH_REMOTE_PUBLIC unset: the public-bucket cases read AWS open data over the internet
+remote,pub_read_cold,read,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,,,,,,,,,skipped,TFH_REMOTE_PUBLIC unset: the public-bucket cases read AWS open data over the internet
+remote,s3_cutout_rice_cold,cutout,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,0.194900072,0.053554123,0.2747773382043696,0.27073507725194057,0.27593481495567046,paired,0.05,none,win,
+remote,s3_fetch_large_cold,fetch,default,auto,obstore,obstore,0.198969821,0.193041792,0.970206388736712,0.957918607080365,0.9743643189597575,paired,0.05,none,tie,
+remote,s3_loader_epoch_cold,epoch,default,auto,s5cmd,s5cmd,0.144786992,0.126292257,0.8722624543508717,0.8458896167786485,5.809366142559138,paired,0.05,none,tie,
+remote,s3_loader_epoch_warm,epoch,default,auto,fitsio_staged,fitsio_staged,0.0094762905,0.008414281,0.8879298286602758,0.8661191355011019,0.907682240933999,paired,0.05,none,win,
+remote,s3_read_large_cold,read_full,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,0.222406153,0.189768467,0.8532518747356779,0.8414365327181129,0.8690366153915077,paired,0.05,none,win,
+remote,s3_small_files_cold,fetch_many,default,auto,s5cmd,s5cmd,0.134995247,0.110602262,0.8193048604148263,0.8083018211744891,0.864346335838808,paired,0.05,none,win,
+remote,s3_table_columns_cold,projection,default,auto,astropy_fsspec_s3,astropy_fsspec_s3,0.230609934,0.189841008,0.8232126205300144,0.8215259694286934,0.826115216459886,paired,0.05,none,win,
+remote,vos_fetch_large_cold,fetch,default,auto,vcp,vcp,,,,,,,,,skipped,TFH_REMOTE_VOS unset: VOSpace cases run on CANFAR only (scripts/canfar_remote_lane.sh)
+remote,vos_small_files_cold,fetch_many,default,auto,vcp,vcp,,,,,,,,,skipped,TFH_REMOTE_VOS unset: VOSpace cases run on CANFAR only (scripts/canfar_remote_lane.sh)

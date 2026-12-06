@@ -6,26 +6,28 @@
 > comparison environment is the default Pixi env: `pixi run bench-fits`,
 > `pixi run bench-all`, `pixi run bench-cpp`.
 
-> **Headline: the scorecard is being re-run on torchfits 1.4.0rc3.** The
-> current published scorecard, run `final-1.4.0` (full profile, Linux x86_64,
-> 2026-11-29), measured the 1.4.0 development tree before rc1, not a release
-> candidate: torchfits `main` at 986b00d, which still carried the version
-> string, so the candidate is reported as torchfits 1.3.3 on the page. On that
-> tree, 28 cases scored against the fastest comparator: **20 win, 3 tie,
-> 5 loss**; geomean ratio 0.880. Every in-process case is a win or a tie
-> against astropy, fitsio and CFITSIO direct, except one accepted loss
-> (`header_300_cards`: the CFITSIO arm returns the raw card string unparsed).
-> The other four losses are single CLI invocations against C binaries (fpack,
-> funpack, imcopy, fitsverify), where the Python process floor (~0.13 s)
-> dominates. No case regressed against torchfits 1.3.3. Full page:
-> [scorecard `final-1.4.0` (pre-rc1 tree at 986b00d)](assets/bench/final-1.4.0/scorecard.md);
-> CSVs and metadata beside it. The 1.4.0rc3 scorecard, with the GPU (CANFAR)
-> and macOS lanes, replaces this headline once it has run on CANFAR.
+> **Headline: torchfits 1.4.0.** Five full-profile scorecards measured the
+> 1.4.0rc4 wheels built from aee97b6b, the code tagged 1.4.0 (the release
+> commit changes only version strings and the changelog), so the candidate is
+> reported as torchfits 1.4.0rc4 on every page. Against fitsio, torchfits
+> wins all 25 cases on the GitHub Linux x86_64 and aarch64 runners, 24 of 25
+> on macOS arm64, and 23 and 24 of 25 in two CANFAR sessions; the rest are
+> ties. Against astropy it wins all 26 cases on every host but macOS. There
+> it ties a 4 MB float32 write, which is faster at the median (4.17 against
+> 5.48 ms) but noisy on a laptop disk. Against CFITSIO called directly it wins
+> 21-24 of 25 and loses none. The only losses are four single CLI invocations
+> against C binaries (fpack, funpack, imcopy, fitsverify), where the Python
+> process floor (~0.1 s) dominates. No case regressed against torchfits 1.3.3
+> on GitHub, on macOS or in CANFAR session B. Session A flags four, on a node
+> that was slower for every library
+> ([1.4.0 release scorecards](#release-scorecards)).
 
 The benchmarks compare FITS **tensor** I/O (IMAGE HDUs, 1D–4D) and FITS
 **table** I/O in torchfits with astropy, fitsio and CFITSIO, on CPU and GPU.
-Every result on this page names the torchfits version it measured. All of
-them predate 1.4.0rc3 and stay as evidence until the rc3 runs replace them.
+Every result on this page names the torchfits version it measured: the
+scorecards, the remote lane and the multi-host exhaustive runs measured the
+1.4.0 code (wheels reporting 1.4.0rc4); the remote lane's 1.3.3 run is kept
+as the baseline 1.4's remote work started from.
 
 ## How to read this page
 
@@ -36,7 +38,8 @@ them predate 1.4.0rc3 and stay as evidence until the rc3 runs replace them.
 | Remote and cached fetching (HTTP, S3, VOSpace, `$PROJECT`) | [Remote lane](#remote-lane) |
 | Bit-exact parity and written-file checks | [Correctness checks](#correctness-checks) |
 | Reproduce numbers | [Reproducing](#reproducing) |
-| Per-transport, highlight and deficit tables (torchfits 1.2.0rc1) | [Multi-host exhaustive runs](#multi-host-exhaustive-runs) |
+| The 1.4.0 scorecards, host by host | [1.4.0 release scorecards](#release-scorecards) |
+| Per-transport, highlight and deficit tables (torchfits 1.4.0) | [Multi-host exhaustive runs](#multi-host-exhaustive-runs) |
 
 ## Comparison targets
 
@@ -236,6 +239,60 @@ pixi run scorecard --run benchmarks_results/<run-id>  # re-render, no timing
 pixi run scorecard -- --threads 1                    # extra bench-ab arguments
 ```
 
+### 1.4.0 release scorecards {#release-scorecards}
+
+`pixi run scorecard --profile full --release torchfits==1.3.3` on five
+hosts, 2026-12-06, every one on the 1.4.0rc4 wheels of torchfits aee97b6b
+(the 1.4.0 code). The GitHub runners ran the harness `Scorecard` workflow;
+the CANFAR sessions ran `scripts/launch_canfar_all_lanes.sh` with lanes
+`noise-floor,scorecard`, so each scored against the floor it measured first;
+the Mac ran locally. A cell is win/tie/loss against that comparator, with
+the geomean ratio in brackets (below 1: torchfits faster). The last column
+counts the cases slower than 1.3.3 beyond the floor, with the geomean ratio
+against 1.3.3.
+
+| Host | Run | vs fitsio | vs astropy | vs CFITSIO direct | regressions vs 1.3.3 |
+|---|---|---|---|---|---|
+| GitHub Linux x86_64 (4 CPUs) | [`scorecard_linux_x86_64_20261206_065747`](assets/bench/scorecard_linux_x86_64_20261206_065747/scorecard.md) | 25/0/0 (0.29) | 26/0/0 (0.12) | 22/3/0 (0.46) | 0 of 29 (0.48) |
+| GitHub Linux aarch64 (4 CPUs) | [`scorecard_linux_aarch64_20261206_070440`](assets/bench/scorecard_linux_aarch64_20261206_070440/scorecard.md) | 25/0/0 (0.25) | 26/0/0 (0.11) | 23/2/0 (0.37) | 0 of 29 (0.42) |
+| macOS arm64 (Apple M2 laptop) | [`scorecard_darwin_arm64_20261206_065722`](assets/bench/scorecard_darwin_arm64_20261206_065722/scorecard.md) | 24/1/0 (0.26) | 25/1/0 (0.13) | 23/2/0 (0.39) | 0 of 29 (0.45) |
+| CANFAR session A (Linux x86_64, 8 CPUs) | [`scorecard_linux_x86_64_canfar_a_20261206_065541`](assets/bench/scorecard_linux_x86_64_canfar_a_20261206_065541/scorecard.md) | 23/2/0 (0.27) | 26/0/0 (0.12) | 21/4/0 (0.48) | 4 of 29 (0.54) |
+| CANFAR session B (Linux x86_64, 8 CPUs) | [`scorecard_linux_x86_64_canfar_b_20261206_065611`](assets/bench/scorecard_linux_x86_64_canfar_b_20261206_065611/scorecard.md) | 24/1/0 (0.28) | 26/0/0 (0.11) | 24/1/0 (0.44) | 0 of 29 (0.49) |
+
+A CANFAR session holds 8 CPUs (a cgroup quota) of a 192-CPU node it shares
+with other sessions, so two sessions are run and a flag counts only when
+both raise it.
+
+- **GitHub aarch64.** The first runner given the job was about 3x slower
+  than usual: `table_small_projection` took 66.4 µs, against 21.8 µs in
+  the published run. It flagged that case against 1.3.3 at 1.07x. The
+  published run, on another runner, flags nothing.
+- **Session A only, against 1.3.3.** Four cases:
+  - `image_large_float32`: 4.3-4.6 ms per round, against 2.6-2.9 ms for 1.3.3.
+  - Three small table reads (`table_small_read`, `table_large_rows`,
+    `table_small_projection`): 1.23-1.41x.
+
+  Session A's node was slower for every library. fitsio read the 1k-row
+  table in 0.55 ms there, against 0.29 ms in session B, and the 16 MB image
+  in 5.2-6.1 ms, against 4.7 ms. torchfits stays ahead of fitsio on all
+  four cases in both sessions. Session B, run in the same hour, flags
+  nothing: it reads the image in 2.63-2.66 ms, against 2.71-2.76 ms for
+  1.3.3. In session A, every arm that reads into freshly allocated memory
+  slowed, and 1.3.3 did not. This is the node-dependent slow mode of
+  [astroai/torchfits#295](https://github.com/astroai/torchfits/issues/295).
+- **The CANFAR table slow mode.** It did not appear in these two sessions:
+  - `table_large_read`: 1.23 and 1.31 ms, against 1.73 and 2.64 ms for 1.3.3;
+  - `table_large_where`: level with 1.3.3.
+
+  In two sessions of the same week, on the 1.4.0rc4 wheels of 99a93a59
+  ([A](assets/bench/scorecard_linux_x86_64_canfar_a_20261206_030351/scorecard.md),
+  [B](assets/bench/scorecard_linux_x86_64_canfar_b_20261206_030421/scorecard.md)),
+  both sessions flagged the two reads at 2.57-2.60 ms and 1.59-1.89 ms.
+  Their table code is the same as this release's. Per round, a 1.4.0
+  worker reads that table either in 1.1-1.5 ms or in 2.2-3.3 ms, with the
+  same 129 page faults per call. fitsio takes 30-41 ms, and CFITSIO direct
+  4.3-7.7 ms.
+
 ### Disk to GPU
 
 True **disk→GPU** (GPUDirect Storage / cuFile, or a CFITSIO path that never
@@ -330,7 +387,7 @@ Every case calls torchfits through `benchmarks/remote/tf_adapter.py`, so a
 new API is a change there, not in the cases. It feature-detects the
 installed subject and skips an arm, with the reason, when the API is absent:
 
-| Adapter call | torchfits 1.3.x | torchfits 1.4.0rc3 |
+| Adapter call | torchfits 1.3.x | torchfits 1.4.0 |
 |---|---|---|
 | `fetch`, `fetch_many` | `data.resolve_local_path`, `data.remote.prefetch_urls` into a per-arm `cache_dir` | `torchfits.stage(sources, to=..., workers=...)` |
 | `stage_dir` | SKIPPED | `torchfits.stage(directory, to=...)` |
@@ -368,10 +425,52 @@ corrupt or partial cache entry. `pixi run remote-test` asserts the
 invariant (exact data or an exception, no corrupt final cache entry); the
 report records which scenarios already meet the retry half.
 
-### First run: torchfits 1.3.3 (`remote_ci_wan_20261129_062146`)
+### torchfits 1.4.0
 
-This run predates the 1.4 remote work and will be re-run on 1.4.0rc3.
-Subject: a torchfits wheel built at 4b38939 (version string 1.3.3), `ci`
+Both runs measured the 1.4.0rc4 wheels of torchfits aee97b6b (the 1.4.0
+code) on 2026-12-06, against the fastest alternative per case; flat 5 %
+floor.
+
+**Simulated WAN**
+([`remote_ci_wan_linux_x86_64_20261206_065748`](assets/bench/remote_ci_wan_linux_x86_64_20261206_065748/remote.md);
+GitHub x86_64 runner, `ci` tier, `wan` profile): 25 cases, **18 wins,
+6 ties, 1 loss**, geomean 0.70.
+
+- Partial reads: a cutout takes 0.28-0.37x of the best alternative, cold
+  or warm, over HTTP or S3. A 1k-row window of a remote table takes 0.24x
+  of fitsio on a staged copy, and two columns read warm 0.30x of astropy on
+  a staged copy. The first `DataLoader` batch arrives in 0.43x of the time.
+- Whole files tie with the best downloader (fsspec, obstore).
+- The loss is `fs_stage_small_files`: staging 128 small files from a local
+  directory takes 54.3 ms against 7.9 ms for `cp -r`, per-file cache
+  bookkeeping that larger files amortise (`fs_stage_large_files`: 0.58x of
+  `shutil`).
+- The fault matrix meets the contract in every scenario. Each transient
+  fault is retried without the user, `500 always` raises a typed error, and
+  no fault leaves a corrupt cache entry.
+
+**CANFAR**
+([`remote_canfar_20261206_065641`](assets/bench/remote_canfar_20261206_065641/remote.md);
+STScI's public S3 bucket in us-east-1, CANFAR VOSpace, `/arc` to
+`/scratch`): 9 cases, 5 wins, 2 ties, 2 losses, geomean 0.72.
+
+- A cold read of a 75 MB HDU of a 224 MB HST file takes 1.83 s, against
+  3.41 s to download the file and read it with fitsio.
+- Cutouts take 0.12-0.40x of astropy with fsspec.
+- A large VOSpace fetch ties with the `vos` client.
+- The losses:
+  - `fs_stage_small_files`: 3.21x of `shutil`
+    ([astroai/torchfits#297](https://github.com/astroai/torchfits/issues/297)).
+  - `vos_small_files_cold`: 32 small files from VOSpace, 4.2 s against
+    3.3 s for the `vos` client. The interval is wide (1.17-2.00), and the
+    case was a 1.27x tie in the earlier run. torchfits negotiates one
+    transfer per file
+    ([astroai/torchfits#299](https://github.com/astroai/torchfits/issues/299)).
+
+### Before 1.4: torchfits 1.3.3 (`remote_ci_wan_20261129_062146`)
+
+This run predates the 1.4 remote work; it is the baseline that work started
+from. Subject: a torchfits wheel built at 4b38939 (version string 1.3.3), `ci`
 tier, `wan` profile (20 ms, 100 MB/s), one shared 4-core Linux x86_64 host;
 noise floor flat 5 % (no remote floor measured yet; every loss has a CI
 well clear of it). Files:
@@ -501,21 +600,72 @@ pixi run bench-megacam -- --data-dir /path/to/torchfits/benchmarks_data/cfht_meg
 ## Multi-host exhaustive runs
 
 The tables in this section are generated by `scripts/patch_bench_docs.py`
-from the 2026-10-07 `bench-all --profile lab --mmap-matrix` runs, which
-measured **torchfits 1.2.0rc1** (torchfits a800817 on CANFAR CPU and CUDA;
-the same-day MPS run on a Mac). Each generated block names its version and
-run; they will be regenerated from 1.4.0rc3 runs. GPU cells come only from
-these multi-host runs: `.github/workflows/bench-report.yml`
+from the 2026-12-06 `bench-all --profile lab --mmap-matrix` runs of the
+1.4.0rc4 wheels of torchfits aee97b6b (the 1.4.0 code). There are three runs:
+- CPU, in a CANFAR session (8 CPUs of a 192-CPU node);
+- CUDA, in a CANFAR GPU session (`TORCHFITS_BENCH_MODE=pack`);
+- CPU and MPS, on an Apple M2 laptop.
+
+Only these runs have GPU cells: `.github/workflows/bench-report.yml`
 (`workflow_dispatch`) is CPU-only.
 
-Each run's `summary.md`, `results.csv` (every measured configuration) and
+Each run's `summary.md`, `results.csv` (every measured configuration),
+`fitstable_results.csv`, `fits_write_results.csv` and
 `torchfits_deficits.csv` are published under `docs/assets/bench/<run>/`:
-CPU [summary](assets/bench/exhaustive_cpu_20261007_203905/summary.md),
-[results.csv](assets/bench/exhaustive_cpu_20261007_203905/results.csv);
-CUDA [summary](assets/bench/exhaustive_cuda_20261007_203924/summary.md),
-[results.csv](assets/bench/exhaustive_cuda_20261007_203924/results.csv);
-MPS [summary](assets/bench/exhaustive_mps_20261007_204350/summary.md),
-[results.csv](assets/bench/exhaustive_mps_20261007_204350/results.csv).
+CPU [summary](assets/bench/exhaustive_cpu_20261206_095226/summary.md),
+[results.csv](assets/bench/exhaustive_cpu_20261206_095226/results.csv);
+CUDA [summary](assets/bench/exhaustive_cuda_20261206_065511/summary.md),
+[results.csv](assets/bench/exhaustive_cuda_20261206_065511/results.csv);
+MPS [summary](assets/bench/exhaustive_mps_20261206_065722/summary.md),
+[results.csv](assets/bench/exhaustive_mps_20261206_065722/results.csv).
+
+**Deficits against fitsio.** Each torchfits row is compared with the best
+fitsio or astropy method for the same case and destination.
+- **Mac run (CPU and MPS):** none beyond the run's noise.
+  - All 94 rows that trail lie inside their intervals.
+  - All take under 1.2 ms.
+- **CANFAR CPU run:** three table cases.
+  - `narrow_100000` read_full: 1.55x (1.48 against 0.96 ms) on the default
+    path. The specialized path, timed in another worker process of the
+    same run, reads the table in 0.78 ms. This is the CANFAR table slow
+    mode of the [release scorecards](#release-scorecards). Across the rc4
+    runs this read took 0.85-1.66 ms, against fitsio's 0.64-1.11 ms. On the
+    Mac it takes 0.22 ms, against 0.57 ms
+    ([astroai/torchfits#295](https://github.com/astroai/torchfits/issues/295)).
+  - The 10k-row ASCII table's predicate filters: 1.05-1.06x (0.39 against
+    0.37 ms).
+- **CUDA run:** no CUDA cell trails fitsio beyond noise. Two 2-D int16
+  reads are at 1.00-1.01x. Its host-side rows show two deficits:
+  - `narrow_100000` read_full: 1.86x (1.54 against 0.83 ms). This is the
+    CANFAR table slow mode again.
+  - A 1k-row variable-length table's predicate filter, on the specialized
+    path: 1.15x (0.31 against 0.27 ms). The default path filters it in
+    0.17 ms, against 0.22 ms for fitsio. In the other CANFAR runs, the
+    specialized path took 0.19-0.24 ms, against fitsio's 0.22-0.28 ms.
+
+**DataLoader workers.** The GPU pack's `bench_ml_loader` uses a plain
+`Dataset` whose `__getitem__` calls `torchfits.read()`. It reads 200 frames
+of 2048x2048 float32, in batches of 16, with 8 workers in the 8-CPU
+session.
+
+On the 1.4.0rc4 wheels of 99a93a59, torchfits read at 0.87x of fitsio's
+throughput for uncompressed frames and at 0.58x for RICE frames. In every
+worker it ran a native pool as large as the session's CPUs: 64 threads in
+an 8-CPU quota. aee97b6b caps the pool of a DataLoader worker at its share
+of the CPUs, on any read. On it, the same benchmark reads at 1.01x and
+1.35x of fitsio.
+
+On GitHub's 4-CPU runners, with 4 workers and 96 frames, the comparison is:
+
+| frames | torchfits 1.3.3 | 99a93a59, uncapped | aee97b6b, capped |
+|---|---|---|---|
+| uncompressed | 0.94-1.08x | 1.03-1.07x | 1.01-1.13x |
+| RICE | 0.95-1.03x | 1.48-1.54x | 1.34-1.42x |
+
+All figures are throughput against fitsio. On a VM with dedicated CPUs,
+an uncapped pool can use the CPUs that other workers leave idle, so the
+cap gives back part of the RICE lead there. torchfits still reads at
+1.34x of fitsio or better.
 
 **GPU integer dtypes.** The CUDA deficit rows compare
 `torchfits.read(..., scale_on_device=True)` with
@@ -535,9 +685,9 @@ them empty. `disk→GPU` is always empty: every backend decodes on the host
 tables.
 
 <!-- BENCH_IOPATH_BEGIN -->
-_Measured torchfits 1.2.0rc1; run `exhaustive_cpu_20261007_203905`._
+_Measured torchfits 1.4.0rc4; run `exhaustive_cpu_20261206_095226`._
 
-Source: `docs/assets/bench/exhaustive_cpu_20261007_203905/results.csv` (mmap on+off matrix.)
+Source: `docs/assets/bench/exhaustive_cpu_20261206_095226/results.csv` (mmap on+off matrix.)
 Cell values are median wall-clock over all comparable OK rows in the
 `(domain × I/O transport × backend)` bucket; throughput is intentionally
 omitted because the cell aggregates heterogeneous payloads and would
@@ -549,8 +699,8 @@ aggregation rules.
 
 | I/O transport | `torchfits` (libcfitsio) | `astropy` | `fitsio` | `cfitsio` (direct) |
 |---|---:|---:|---:|---:|
-| `disk→CPU` | `0.09 ms` (n=174) | `0.46 ms` (n=253) | `0.16 ms` (n=261) | — (engine exposed under `torchfits`) |
-| `disk→RAM→CPU` | `0.09 ms` (n=174) | `0.43 ms` (n=184) | — (rows skipped under `strict_mmap_fairness`) | — (engine exposed under `torchfits`) |
+| `disk→CPU` | `0.11 ms` (n=174) | `0.71 ms` (n=253) | `0.23 ms` (n=261) | — (engine exposed under `torchfits`) |
+| `disk→RAM→CPU` | `0.12 ms` (n=174) | `0.65 ms` (n=184) | — (rows skipped under `strict_mmap_fairness`) | — (engine exposed under `torchfits`) |
 | `disk→GPU` | — | — | — | — |
 | `disk→CPU→GPU` | — | — | — | — |
 | `disk→RAM→GPU` | — | — | — | — |
@@ -559,8 +709,8 @@ aggregation rules.
 
 | I/O transport | `torchfits` (libcfitsio) | `astropy` | `fitsio` | `cfitsio` (direct) |
 |---|---:|---:|---:|---:|
-| `disk→CPU` | `0.24 ms` (n=216) | `2.49 ms` (n=184) | `0.55 ms` (n=216) | — (engine exposed under `torchfits`) |
-| `disk→RAM→CPU` | `0.25 ms` (n=216) | `2.58 ms` (n=184) | — (rows skipped under `strict_mmap_fairness`) | — (engine exposed under `torchfits`) |
+| `disk→CPU` | `0.28 ms` (n=216) | `3.34 ms` (n=184) | `0.79 ms` (n=216) | — (engine exposed under `torchfits`) |
+| `disk→RAM→CPU` | `0.24 ms` (n=216) | `3.25 ms` (n=184) | — (rows skipped under `strict_mmap_fairness`) | — (engine exposed under `torchfits`) |
 | `disk→GPU` | — | — | — | — |
 | `disk→CPU→GPU` | — | — | — | — |
 | `disk→RAM→GPU` | — | — | — | — |
@@ -574,75 +724,64 @@ representative number, not a precise benchmark. The pure-C CFITSIO column is
 ## Performance highlights
 
 <!-- BENCH_HIGHLIGHTS_BEGIN -->
-_Measured torchfits 1.2.0rc1; run `exhaustive_cpu_20261007_203905`._
+_Measured torchfits 1.4.0rc4; run `exhaustive_cpu_20261206_095226`._
 
 The following table showcases median wall-clock times for key FITS tensor and table cases. The **specialized** column is `torchfits_specialized` (open-once / subset-reader paths); it is empty when that path was not measured.
 
 | Benchmark Case | Device | torchfits | torchfits (specialized) | astropy (via torch) | fitsio (via torch) | Win vs Astropy | Win vs fitsio |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Large tensor read (Float32 2D, 16.0 MB) | CPU | **7.12 ms** | 6.77 ms | 14.67 ms | — | **2.17x** | **—** |
-| Compressed tensor read (Rice, 1.1 MB) | CPU | **12.92 ms** | 12.85 ms | 33.78 ms | 12.99 ms | **2.63x** | **1.01x** |
-| Repeated cutouts (50x 100x100) | CPU | **451.0 μs** | 461.4 μs | 52.48 ms | 3.28 ms | **116.37x** | **7.27x** |
-| Table read (100k rows, 8 cols, mixed) | CPU | **2.15 ms** | 1.74 ms | 29.36 ms | — | **16.91x** | **—** |
-| Varlen table read (100k rows, 3 cols) | CPU | **100.17 ms** | 120.79 ms | 897.97 ms | — | **8.96x** | **—** |
+| Large tensor read (Float32 2D, 16.0 MB) | CPU | **2.57 ms** | 2.56 ms | 12.52 ms | — | **4.88x** | **—** |
+| Compressed tensor read (Rice, 1.1 MB) | CPU | **3.42 ms** | 3.17 ms | 33.07 ms | 12.68 ms | **10.42x** | **4.00x** |
+| Repeated cutouts (50x 100x100) | CPU | **696.1 μs** | 720.4 μs | 89.18 ms | 5.18 ms | **128.12x** | **7.44x** |
+| Table read (100k rows, 8 cols, mixed) | CPU | **1.41 ms** | 1.28 ms | 48.92 ms | — | **38.10x** | **—** |
+| Varlen table read (100k rows, 3 cols) | CPU | **82.22 ms** | 81.47 ms | 924.59 ms | — | **11.35x** | **—** |
 <!-- BENCH_HIGHLIGHTS_END -->
 
 ## Performance comparisons & edge cases {#performance-deficits}
 
 <!-- BENCH_DEFICITS_BEGIN -->
-_Measured torchfits 1.2.0rc1; run `exhaustive_cpu_20261007_203905`, `exhaustive_cuda_20261007_203924`, `exhaustive_mps_20261007_204350`._
+_Measured torchfits 1.4.0rc4; run `exhaustive_cpu_20261206_095226`, `exhaustive_cuda_20261206_065511`, `exhaustive_mps_20261206_065722`._
 
 Cases where torchfits is **not** first in its comparison family (CPU and GPU), at most 4 per platform, largest lag first. GPU lags may reflect software or hardware limits — they are listed, not hidden. **Method** is the torchfits arm (`torchfits`: the default API; `_specialized`: the open-once / subset-reader path; `_device`: a GPU destination); each is ranked in its own family.
 
 | Platform | Domain | Case | Method | mmap | torchfits | Peak RSS (MB) | Winner | Lag |
 |---|---|---|---|---|---:|---:|---|---:|
-| Linux x86_64 / CPU | table | narrow_100000 [read_full] | `torchfits` | off | 723.7 μs | 382.8 | fitsio/fitsio_torch | 1.22× |
-| Linux x86_64 / CPU | table | narrow_1000000 [read_full] | `torchfits` | off | 6.22 ms | 444.8 | fitsio/fitsio_torch | 1.21× |
-| Linux x86_64 / CPU | table | ascii_10000 [predicate_filter] | `torchfits_specialized` | off | 429.9 μs | 509.3 | fitsio/fitsio | 1.15× |
-| Linux x86_64 / CPU | table | ascii_10000 [predicate_filter_selective] | `torchfits_specialized` | off | 427.6 μs | 509.3 | fitsio/fitsio | 1.15× |
-| Linux x86_64 / CUDA | tensor | scaled_large [read_full @ cuda] | `torchfits_device` | off | 7.28 ms | 772.7 | fitsio/fitsio_torch_device | 1.27× |
-| Linux x86_64 / CUDA | tensor | scaled_large [read_full @ cuda] | `torchfits_specialized_device` | off | 7.26 ms | 772.7 | fitsio/fitsio_torch_device_specialized | 1.26× |
-| Linux x86_64 / CUDA | tensor | medium_int8_3d [read_full @ cuda] | `torchfits_device` | off | 642.3 μs | 772.7 | fitsio/fitsio_torch_device | 1.23× |
-| Linux x86_64 / CUDA | tensor | large_int8_2d [read_full @ cuda] | `torchfits_specialized_device` | off | 1.19 ms | 772.7 | fitsio/fitsio_torch_device_specialized | 1.16× |
-| macOS arm64 / CPU | tensor | small_int32_1d [read_full] | `torchfits_specialized` | off | 819.4 μs | 185.5 | fitsio/fitsio_torch | 2.80× |
-| macOS arm64 / CPU | tensor | small_float32_1d [read_full] | `torchfits_specialized` | off | 953.4 μs | 212.2 | fitsio/fitsio_torch | 2.80× |
-| macOS arm64 / CPU | tensor | small_int64_1d [read_full] | `torchfits` | off | 676.0 μs | 193.2 | fitsio/fitsio_torch | 2.44× |
-| macOS arm64 / CPU | tensor | small_int16_2d [read_full] | `torchfits_specialized` | off | 810.7 μs | 206.2 | fitsio/fitsio_torch | 2.30× |
-| macOS arm64 / MPS | tensor | small_uint16_2d [read_full @ mps] | `torchfits_specialized_device` | off | 1.41 ms | 197.4 | fitsio/fitsio_torch_device_specialized | 2.01× |
-| macOS arm64 / MPS | tensor | small_uint16_2d [read_full @ mps] | `torchfits_device` | off | 1.24 ms | 197.4 | fitsio/fitsio_torch_device | 1.97× |
-| macOS arm64 / MPS | tensor | small_float32_1d [read_full @ mps] | `torchfits_specialized_device` | off | 1.72 ms | 244.9 | fitsio/fitsio_torch_device_specialized | 1.89× |
-| macOS arm64 / MPS | tensor | scaled_medium [read_full @ mps] | `torchfits_specialized_device` | off | 5.02 ms | 304.4 | fitsio/fitsio_torch_device_specialized | 1.74× |
+| Linux x86_64 / CPU | table | narrow_100000 [read_full] | `torchfits` | off | 1.48 ms | 394.9 | fitsio/fitsio_torch | 1.55× |
+| Linux x86_64 / CPU | table | ascii_10000 [predicate_filter_selective] | `torchfits_specialized` | off | 389.3 μs | 501.4 | fitsio/fitsio | 1.06× |
+| Linux x86_64 / CPU | table | ascii_10000 [predicate_filter] | `torchfits_specialized` | off | 385.6 μs | 501.4 | fitsio/fitsio | 1.05× |
+| Linux x86_64 / CPU | table | ascii_10000 [predicate_filter] | `torchfits` | off | 380.9 μs | 501.4 | fitsio/fitsio_torch | 1.02× |
+| Linux x86_64 / CUDA | tensor | medium_int16_2d [read_full @ cuda] | `torchfits_device` | off | 714.7 μs | 910.8 | fitsio/fitsio_torch_device | 1.01× |
+| Linux x86_64 / CUDA | tensor | small_int16_2d [read_full @ cuda] | `torchfits_specialized_device` | off | 132.6 μs | 916.5 | fitsio/fitsio_torch_device_specialized | 1.00× |
+| macOS arm64 / CPU | table | narrow_100000 [read_full] | `torchfits` | off | 1.53 ms | 870.0 | fitsio/fitsio_torch | 1.86× |
+| macOS arm64 / CPU | tensor | tiny_int64_3d [read_full] | `torchfits` | off | 186.2 μs | 892.6 | fitsio/fitsio_torch | 1.56× |
+| macOS arm64 / CPU | tensor | tiny_int32_2d [read_full] | `torchfits_specialized` | off | 77.7 μs | 892.6 | fitsio/fitsio_torch | 1.42× |
+| macOS arm64 / CPU | tensor | tiny_float32_1d [read_full] | `torchfits` | off | 75.6 μs | 892.6 | fitsio/fitsio_torch | 1.40× |
+| macOS arm64 / MPS | tensor | medium_float32_1d [read_full @ mps] | `torchfits_specialized_device` | off | 476.5 μs | 918.0 | fitsio/fitsio_torch_device_specialized | 1.56× |
+| macOS arm64 / MPS | tensor | medium_int32_1d [read_full @ mps] | `torchfits_specialized_device` | off | 442.5 μs | 906.4 | fitsio/fitsio_torch_device_specialized | 1.43× |
+| macOS arm64 / MPS | tensor | small_int16_3d [read_full @ mps] | `torchfits_specialized_device` | off | 393.2 μs | 911.0 | fitsio/fitsio_torch_device_specialized | 1.39× |
+| macOS arm64 / MPS | tensor | small_int64_3d [read_full @ mps] | `torchfits_device` | off | 749.4 μs | 911.0 | fitsio/fitsio_torch_device | 1.34× |
 
-_…and 145 more rows in `torchfits_deficits.csv`._
+_…and 95 more rows in `torchfits_deficits.csv`._
 <!-- BENCH_DEFICITS_END -->
 
 ### Published runs by platform
 
 <!-- BENCH_HOSTS_BEGIN -->
-_Measured torchfits 1.2.0rc1; run `exhaustive_cpu_20261007_203905`, `exhaustive_cuda_20261007_203924`, `exhaustive_mps_20261007_204350`._
+_Measured torchfits 1.4.0rc4; run `exhaustive_cpu_20261206_095226`, `exhaustive_cuda_20261206_065511`, `exhaustive_mps_20261206_065722`._
 
 | Platform | Run ID | Rows | Time deficits | Median peak RSS (MB) | Notes |
 |---|---|---:|---:|---:|---|
-| Linux x86_64 / CPU | `exhaustive_cpu_20261007_203905` | 3057 | 20 | 299.9 | lab + mmap-matrix |
-| Linux x86_64 / CUDA | `exhaustive_cuda_20261007_203924` | 4315 | 44 | 762.9 | lab + mmap-matrix + GPU |
-| macOS arm64 / MPS | `exhaustive_mps_20261007_204350` | 4227 | 97 | 226.5 | lab + mmap-matrix + GPU |
+| Linux x86_64 / CPU | `exhaustive_cpu_20261206_095226` | 3057 | 7 | 356.6 | lab + mmap-matrix |
+| Linux x86_64 / CUDA | `exhaustive_cuda_20261206_065511` | 4315 | 8 | 907.1 | lab + mmap-matrix + GPU |
+| macOS arm64 / MPS | `exhaustive_mps_20261206_065722` | 4227 | 94 | 892.1 | lab + mmap-matrix + GPU |
 <!-- BENCH_HOSTS_END -->
 
 ### Archive
 
-Earlier runs, kept as published evidence and superseded by the runs
-above.
+Runs this page no longer cites are removed from `docs/assets/bench/`; the
+last commit that holds them all is `3ee82ce`. They include:
+- the 1.0.0rc3, 1.0.0 and 1.2.0rc1 exhaustive runs (2026-07-19, 2026-08-07, 2026-10-07);
+- the 2026-07-19 ML loader and MegaCam runs;
+- the pre-rc1 `final-1.4.0` scorecard.
 
-- 2026-08-07, torchfits `main` of that date (1.0.0):
-  [`exhaustive_cpu_20260807_013736`](assets/bench/exhaustive_cpu_20260807_013736/summary.md),
-  [`exhaustive_cuda_20260807_013736`](assets/bench/exhaustive_cuda_20260807_013736/summary.md).
-- 2026-07-19, torchfits 1.0.0rc3 tree (CANFAR runs cloned
-  `bench/thin-io-scorecard` at 9b9e7cf):
-  [`exhaustive_mps_20260719_143706`](assets/bench/exhaustive_mps_20260719_143706/summary.md) (local),
-  [`exhaustive_cpu_20260719_144337`](assets/bench/exhaustive_cpu_20260719_144337/summary.md),
-  [`exhaustive_cuda_20260719_144457`](assets/bench/exhaustive_cuda_20260719_144457/summary.md),
-  ML loader [`ml_20260719_145743`](assets/bench/ml_20260719_145743/ml_results.csv),
-  MegaCam [`20260719_075555`](assets/bench/20260719_075555/megacam_results.csv)
-  (40 HDUs: `torchfits_cached` beat `fitsio_cached` on 39, median 1.09×
-  paired by HDU; an unpaired median over rows of mixed payload sizes puts
-  fitsio ahead, 52.7 vs 49.3 MB/s, so compare per HDU).
+Read them with `git show 3ee82ce:docs/assets/bench/<run>/<file>`.

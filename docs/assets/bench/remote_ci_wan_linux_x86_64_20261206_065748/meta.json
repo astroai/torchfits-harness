@@ -1,0 +1,86 @@
+{
+  "run_id": "remote_ci_wan_linux_x86_64_20261206_065748",
+  "suite": "remote",
+  "settings": {
+    "suite": "remote",
+    "filter": "",
+    "subject": [
+      "release=torchfits==1.3.3",
+      "candidate=/home/runner/work/_temp/subject-wheels/wheels/torchfits-1.4.0rc4-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+    ],
+    "peers": true,
+    "ci_target": 0.03,
+    "case_budget": 20.0,
+    "total_budget": 0.0,
+    "min_rounds": 6,
+    "max_rounds": 40,
+    "max_samples": 4000,
+    "batch_s": 0.01,
+    "max_batch": 200,
+    "warmup": 1,
+    "threads": 0,
+    "run_id": "remote_ci_wan_linux_x86_64_20261206_065748",
+    "output_dir": "benchmarks_results",
+    "fixtures_dir": "/home/runner/work/torchfits-harness/torchfits-harness/benchmarks_data/remote/ci",
+    "subjects_dir": null
+  },
+  "subjects": {
+    "release": {
+      "spec": "torchfits==1.3.3",
+      "source": "pip:torchfits==1.3.3",
+      "torch_requirement": "torch>=2.12",
+      "python": "3.13.18",
+      "executable": "/home/runner/work/torchfits-harness/torchfits-harness/benchmarks_results/_subjects/release-torchfits_1.3.3/bin/python",
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "torchfits": "1.3.3",
+      "torchfits_file": "/home/runner/work/torchfits-harness/torchfits-harness/benchmarks_results/_subjects/release-torchfits_1.3.3/lib/python3.13/site-packages/torchfits/__init__.py",
+      "torch": "2.14.1",
+      "torch_threads": 2
+    },
+    "candidate": {
+      "spec": "/home/runner/work/_temp/subject-wheels/wheels/torchfits-1.4.0rc4-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "source": "/home/runner/work/_temp/subject-wheels/wheels/torchfits-1.4.0rc4-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "sha256": "54b7436a8d3029a0baa076676896919c4850f53c82337b9ddb507bf32cf8a772",
+      "torch_requirement": "torch>=2.12",
+      "python": "3.13.18",
+      "executable": "/home/runner/work/torchfits-harness/torchfits-harness/benchmarks_results/_subjects/candidate-54b7436a8d30/bin/python",
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "torchfits": "1.4.0rc4",
+      "torchfits_file": "/home/runner/work/torchfits-harness/torchfits-harness/benchmarks_results/_subjects/candidate-54b7436a8d30/lib/python3.13/site-packages/torchfits/__init__.py",
+      "torch": "2.14.1",
+      "torch_threads": 2
+    }
+  },
+  "started": "2026-12-06T06:58:11+0000",
+  "comparators_unavailable": {
+    "STILTS": "not on conda-forge (checked `pixi search stilts`); the decision limits comparators to conda-forge/PyPI packages. The jar and openjdk are fetchable, so a later release can add it as an opt-in lane",
+    "nom.tam.fits": "Java, Maven-only; not on conda-forge or PyPI (outside the decision)",
+    "CCfits": "conda-forge has ccfits 2.6, but a C++ driver needs a compiler toolchain in this env and CCfits is not in the 1.4.0 decision; CFITSIO direct covers the C ceiling it would measure",
+    "EleFits": "not on conda-forge or PyPI",
+    "fitsio (Rust crate) / fitsrs": "crates.io only (needs cargo); not on conda-forge or PyPI",
+    "FITSIO.jl": "Julia package; outside the conda-forge/PyPI decision"
+  },
+  "peers": {
+    "python": "3.13.18",
+    "executable": "/home/runner/work/torchfits-harness/torchfits-harness/.pixi/envs/remote/bin/python",
+    "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+    "astropy_fsspec": "astropy 8.0.3, fsspec 2026.9.0, aiohttp 3.14.5",
+    "torch": "2.14.1",
+    "torch_threads": 2,
+    "astropy_fsspec_s3": "astropy 8.0.3, fsspec 2026.9.0, s3fs 2026.9.0",
+    "astropy_staged": "astropy 8.0.3",
+    "awscli": "aws-cli/2.43.1 Python/3.13.18 Linux/7.0.0-1020-azure source/x86_64.ubuntu.26",
+    "cp": "cp (GNU coreutils) 9.7",
+    "fitsio_staged": "fitsio 1.4.2, fsspec 2026.9.0",
+    "fsspec": "fsspec 2026.9.0, aiohttp 3.14.5",
+    "obstore": "obstore 0.12.1",
+    "rclone": "rclone v1.76.0",
+    "rsync": "rsync  version 3.5.2  protocol version 33",
+    "s3fs": "s3fs 2026.9.0",
+    "s5cmd": "v0.0.0-dev",
+    "shutil": "python stdlib",
+    "vcp": "unavailable: vcp not on PATH (pip install vos (CANFAR))",
+    "vos_client": "unavailable: python module vos unavailable (ModuleNotFoundError)"
+  },
+  "elapsed_s": 486.5
+}
