@@ -486,6 +486,10 @@
       "kind": "method"
     },
     {
+      "path": "torchfits.data.BandInfo.selector",
+      "kind": "property"
+    },
+    {
       "path": "torchfits.data.BandInfo.to_dict",
       "kind": "method"
     },
@@ -591,6 +595,10 @@
     },
     {
       "path": "torchfits.get_cache_performance",
+      "kind": "function"
+    },
+    {
+      "path": "torchfits.get_num_threads",
       "kind": "function"
     },
     {
@@ -1119,6 +1127,10 @@
     },
     {
       "path": "torchfits.replace_hdu",
+      "kind": "function"
+    },
+    {
+      "path": "torchfits.set_num_threads",
       "kind": "function"
     },
     {
@@ -1750,6 +1762,10 @@
       "kind": "function"
     },
     {
+      "path": "torchfits.transforms.ivar_from",
+      "kind": "function"
+    },
+    {
       "path": "torchfits.transforms.lupton_rgb",
       "kind": "function"
     },
@@ -1775,6 +1791,10 @@
     },
     {
       "path": "torchfits.transforms.safe_log",
+      "kind": "function"
+    },
+    {
+      "path": "torchfits.transforms.sigma_from",
       "kind": "function"
     },
     {

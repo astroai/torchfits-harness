@@ -38,7 +38,10 @@ def test_mef_append_count_and_access_by_name(tmp_path: Path) -> None:
         extname="CAT",
     )
     torchfits.insert_hdu(
-        str(path), torch.ones((6, 5), dtype=torch.int16), index=1, header={"EXTNAME": "SCI"}
+        str(path),
+        torch.ones((6, 5), dtype=torch.int16),
+        index=1,
+        header={"EXTNAME": "SCI"},
     )
 
     assert torchfits.read_num_hdus(str(path)) == 3
@@ -47,7 +50,9 @@ def test_mef_append_count_and_access_by_name(tmp_path: Path) -> None:
 
     with fits.open(path) as hdul:
         assert [h.header.get("EXTNAME") for h in hdul] == [None, "SCI", "CAT"]
-        np.testing.assert_array_equal(np.asarray(hdul["SCI"].data), np.ones((6, 5), np.int16))
+        np.testing.assert_array_equal(
+            np.asarray(hdul["SCI"].data), np.ones((6, 5), np.int16)
+        )
         assert list(hdul["CAT"].data["NAME"]) == ["a", "b", "c", "d"]
 
     np.testing.assert_array_equal(
@@ -61,7 +66,10 @@ def test_mef_remove_primary_leaves_a_valid_file(tmp_path: Path) -> None:
     path = tmp_path / "remove_primary.fits"
     torchfits.write(str(path), torch.zeros((3, 3)), overwrite=True)
     torchfits.insert_hdu(
-        str(path), torch.full((2, 2), 9, dtype=torch.int16), index=1, header={"EXTNAME": "ONLY"}
+        str(path),
+        torch.full((2, 2), 9, dtype=torch.int16),
+        index=1,
+        header={"EXTNAME": "ONLY"},
     )
     torchfits.delete_hdu(str(path), 0)
     assert torchfits.read_num_hdus(str(path)) == 1
@@ -99,7 +107,9 @@ def test_sif_single_image_file(tmp_path: Path) -> None:
     assert torchfits.read_num_hdus(str(path)) == 1
     assert torchfits.read_extname(str(path), 0) is None
     assert torchfits.read_hdu_type(str(path), 0) == "IMAGE"
-    np.testing.assert_array_equal(torchfits.read_tensor(str(path)).numpy(), data.numpy())
+    np.testing.assert_array_equal(
+        torchfits.read_tensor(str(path)).numpy(), data.numpy()
+    )
 
 
 def test_header_edit_then_write_to_a_new_path(tmp_path: Path) -> None:
@@ -129,7 +139,8 @@ def test_compression_strategy_roundtrip(tmp_path: Path) -> None:
     path = tmp_path / "compressed.fits.fz"
     data = torch.arange(64, dtype=torch.int16).reshape(8, 8)
     torchfits.write(str(path), data, compress="RICE_1", overwrite=True)
-    assert torchfits.read_header(str(path), 1)["ZCMPTYPE"] == "RICE_1"
+    stored = torchfits.read_header(str(path), 1, decompress=False)
+    assert stored["ZCMPTYPE"] == "RICE_1"
     np.testing.assert_array_equal(
         torchfits.read_tensor(str(path), hdu=1).numpy(), data.numpy()
     )

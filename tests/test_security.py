@@ -7,6 +7,7 @@ import torch
 from astropy.io import fits
 
 import torchfits
+from torchfits_1x import IS_1X, module_1x
 
 
 def test_image_with_more_than_nine_axes_is_rejected_safely(tmp_path):
@@ -116,8 +117,12 @@ def test_security_cve_cfitsio_command_injection(filename, tmp_path, monkeypatch,
     The payloads target a canary under tmp_path (not /tmp/pwned) and PATH shims
     for the commands they name; nothing may run, on any route, in either state.
     """
-    import torchfits._C as native
     from torchfits.cli.main import main as cli_main
+
+    def binding_refuses(name: str) -> None:
+        if IS_1X:
+            with pytest.raises(RuntimeError, match="Security Error"):
+                module_1x("torchfits._C").open_fits_file(name, "r")
 
     canary = _shell_canary(tmp_path, monkeypatch)
     filename = filename.replace("/tmp/pwned", str(canary / "pwned"))
@@ -136,7 +141,9 @@ def test_security_cve_cfitsio_command_injection(filename, tmp_path, monkeypatch,
             # the Python URL gate, before any native code sees the name: a
             # stronger refusal than the native guard's. Nothing was opened.
             assert all(
-                "unsupported URL scheme" in str(exc) or "Security Error" in str(exc)
+                "unsupported URL scheme" in str(exc)
+                or "Security Error" in str(exc)
+                or (not IS_1X and isinstance(exc, FileNotFoundError))
                 for exc in chain
             ), f"{label}: {filename!r} reached an open: {chain!r}"
             continue
@@ -145,22 +152,33 @@ def test_security_cve_cfitsio_command_injection(filename, tmp_path, monkeypatch,
             # raised from the native guard's rejection, or (open/HDUList and
             # the HDU editors) from a Python existence check made before any
             # native open.
+            # 2.0 runs no command for any name, so its insert_hdu may ask the
+            # system for a file of that name.
             assert isinstance(excinfo.value, FileNotFoundError), (label, chain)
             assert "FITS file not found" in str(excinfo.value), (label, chain)
             assert all(
-                "Security Error" in str(exc) or "FITS file not found" in str(exc)
+                "Security Error" in str(exc)
+                or "FITS file not found" in str(exc)
+                or (not IS_1X and type(exc) is FileNotFoundError)
                 for exc in chain
             ), f"{label}: {filename!r} reached an open: {chain!r}"
-    with pytest.raises(RuntimeError, match="Security Error"):
-        native.open_fits_file(filename, "r")
+    binding_refuses(filename)
     assert os.listdir(work) == [], "a rejected read created a file"
 
     # 2. A valid FITS file exists under the literal hostile name: the guard
-    # must still refuse it rather than open (or execute) anything.
+    # must still refuse it rather than open (or execute) anything. Leading
+    # spaces are CFITSIO's open prefix, not part of the name: since torchfits
+    # 1.4.1 every route checks and opens the file after them, as CFITSIO
+    # does, so that file is planted too (a missing one would end the routes
+    # at "FITS file not found" before the guard).
     literal = work / filename
-    literal.parent.mkdir(parents=True, exist_ok=True)
     fits.PrimaryHDU(np.zeros((2, 2), dtype=np.float32)).writeto(work / "ok.fits")
-    literal.write_bytes((work / "ok.fits").read_bytes())
+    planted = [literal]
+    if filename.lstrip(" ") != filename:
+        planted.append(work / filename.lstrip(" "))
+    for target in planted:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((work / "ok.fits").read_bytes())
     original = literal.read_bytes()
     for label, call in _INJECTION_READERS.items():
         # The native guard, or the Python URL gate for a scheme torchfits
@@ -169,11 +187,10 @@ def test_security_cve_cfitsio_command_injection(filename, tmp_path, monkeypatch,
             (RuntimeError, OSError), match="Security Error|unsupported URL scheme"
         ):
             call(filename)
-    with pytest.raises(RuntimeError, match="Security Error"):
-        native.open_fits_file(filename, "r")
+    binding_refuses(filename)
     for argv in (["info", filename], ["header", filename], ["stats", filename]):
         assert cli_main(argv) != 0, argv
-    assert literal.read_bytes() == original
+    assert all(target.read_bytes() == original for target in planted)
 
     # 3. Nothing executed: no shim ran, no builtin echo/id output, and the
     # canary target of the touch payloads does not exist.
@@ -253,7 +270,7 @@ def test_path_first_native_entry_points_are_all_classified():
     Keeps the table honest when _cpp.__all__/_PATH_FIRST grows: an unclassified
     name fails here rather than being silently untested.
     """
-    from torchfits._cpp import _PATH_FIRST
+    _PATH_FIRST = module_1x("torchfits._cpp")._PATH_FIRST
 
     assert set(_PATH_FIRST_GUARD_ARGS) == set(_PATH_FIRST), (
         "torchfits._cpp._PATH_FIRST and _PATH_FIRST_GUARD_ARGS disagree; "
@@ -275,7 +292,7 @@ def test_native_path_entry_points_reject_command_injection(
     write-capable entry point, the call would try to create the hostile
     filename and this test must not leave that behind in the repo.
     """
-    import torchfits._C as native
+    native = module_1x("torchfits._C")
 
     monkeypatch.chdir(tmp_path)
     entry = getattr(native, name, None)
@@ -348,15 +365,18 @@ def test_read_blocks_private_cfitsio_http_url():
         torchfits.read("http://127.0.0.1:9/x.fits")
     with pytest.raises(HttpBlockedError, match="private"):
         torchfits.read("https://10.0.0.1/x.fits[1]")
-    with pytest.raises(HttpBlockedError, match="private"):
+    # 2.0 reads no ftp:// URL, private or not.
+    ftp_refused = (HttpBlockedError, ValueError)
+    with pytest.raises(ftp_refused, match="private|unsupported URL scheme"):
         torchfits.read("!ftp://192.168.1.1/x.fits")
     with pytest.raises(HttpBlockedError, match="private"):
         torchfits.read_header("http://127.0.0.1:9/x.fits")
     with pytest.raises(HttpBlockedError, match="private"):
         torchfits.read_batch(["http://127.0.0.1:9/x.fits"])
-    with pytest.raises(HttpBlockedError, match="private"):
+    with pytest.raises(ftp_refused, match="private|unsupported URL scheme"):
         torchfits.read_subset("ftp://192.168.1.1/x.fits", 0, 0, 0, 1, 1)
-    with pytest.raises(HttpBlockedError, match="private"):
+    # 2.0 fetches nothing whose name begins with a "!".
+    with pytest.raises(HttpBlockedError, match="private|not an http"):
         torchfits.open_subset_reader("!http://127.0.0.1:9/x.fits")
     with pytest.raises(HttpBlockedError, match="private"):
         torchfits.HDUList.fromfile("http://127.0.0.1:9/x.fits")
@@ -374,10 +394,12 @@ def test_read_blocks_private_cfitsio_http_url():
         torchfits.read_batch_info(["http://127.0.0.1:9/x.fits"])
     with pytest.raises(HttpBlockedError, match="private"):
         torchfits.table.scan_polars("http://127.0.0.1:9/x.fits")
-    with pytest.raises(HttpBlockedError, match="private"):
-        torchfits._cpp.open_fits_file("http://127.0.0.1:9/x.fits", "r")
-    with pytest.raises(HttpBlockedError, match="private"):
-        torchfits._cpp.TableReader("http://127.0.0.1:9/x.fits", 1)
+    if IS_1X:
+        cpp = module_1x("torchfits._cpp")
+        with pytest.raises(HttpBlockedError, match="private"):
+            cpp.open_fits_file("http://127.0.0.1:9/x.fits", "r")
+        with pytest.raises(HttpBlockedError, match="private"):
+            cpp.TableReader("http://127.0.0.1:9/x.fits", 1)
 
 
 def test_guard_allows_public_network_url_for_cfitsio(monkeypatch):

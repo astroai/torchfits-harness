@@ -10,6 +10,7 @@ import pytest
 import torch
 
 import torchfits
+from torchfits_1x import IS_1X
 
 
 class TestCompression:
@@ -106,9 +107,11 @@ class TestCompression:
             result, header = torchfits.read(filepath, hdu=1, return_header=True)
 
             assert isinstance(result, torch.Tensor)
-            # Header should contain compression info
-            # assert isinstance(header, dict) # Header is now a custom object
-            assert "ZIMAGE" in header or "ZCMPTYPE" in header
+            stored = torchfits.read_header(filepath, 1, decompress=False)
+            assert stored["ZIMAGE"] is True and "ZCMPTYPE" in stored
+            # The header beside the pixels is that of the table in 1.x, and
+            # that of the image in 2.0.
+            assert ("ZIMAGE" in header) is IS_1X
 
         finally:
             os.unlink(filepath)
@@ -259,7 +262,7 @@ def test_uncompressed_rewrite_strips_every_compimage_card(tmp_path):
     torchfits.write(src, img, compress=True, checksum=True, overwrite=True)
 
     def z_cards(path: str) -> dict:
-        header = torchfits.read_header(path, hdu=1)
+        header = torchfits.read_header(path, hdu=1, decompress=False)
         return {k: header[k] for k in header.keys() if str(k).upper().startswith("Z")}
 
     source_cards = z_cards(src)

@@ -100,7 +100,10 @@ def test_hdu_types_and_image_shapes_match_astropy(path: Path) -> None:
     _xfail_gap(path, "open")
     with _open(path) as hdul:
         expected = [
-            (HDUTYPE.get(type(hdu).__name__, type(hdu).__name__), np.shape(getattr(hdu, "data", None)))
+            (
+                HDUTYPE.get(type(hdu).__name__, type(hdu).__name__),
+                np.shape(getattr(hdu, "data", None)),
+            )
             for hdu in hdul
         ]
 
@@ -165,11 +168,13 @@ def test_image_payload_matches_astropy(path: Path) -> None:
         ]
 
     for index, expected in images:
-        got = np.asarray(
-            _torchfits_or_skip(torchfits.read, str(path), index)
-        ).reshape(expected.shape)
+        got = np.asarray(_torchfits_or_skip(torchfits.read, str(path), index)).reshape(
+            expected.shape
+        )
         if got.dtype.kind == "f" or expected.dtype.kind == "f":
-            same = np.allclose(got.astype(np.float64), expected.astype(np.float64), equal_nan=True)
+            same = np.allclose(
+                got.astype(np.float64), expected.astype(np.float64), equal_nan=True
+            )
         else:
             same = np.array_equal(got.astype(np.int64), expected.astype(np.int64))
         assert same, (
@@ -184,11 +189,11 @@ def test_image_payload_matches_astropy(path: Path) -> None:
 def test_header_keyword_order_matches_astropy(path: Path) -> None:
     """The keyword sequence, in file order, with astropy's padding removed.
 
-    astropy is opened with ``disable_image_compression=True`` on purpose:
-    torchfits' ``Header`` is the on-disk one, so a tile-compressed HDU shows its
-    ``ZIMAGE`` table cards here and its decompressed pixels through ``read``.
-    astropy's default view rewrites that header into the logical image's, which
-    is a different answer to a different question.
+    astropy is opened with ``disable_image_compression=True`` on purpose, and
+    torchfits asked for the cards of the file with ``decompress=False``: a
+    tile-compressed HDU shows its ``ZIMAGE`` table cards here and its
+    decompressed pixels through ``read``. The header of the logical image, which
+    astropy shows by default, answers a different question.
     """
     _xfail_gap(path, "open")
     with _open(path, raw=True) as hdul:
@@ -197,13 +202,13 @@ def test_header_keyword_order_matches_astropy(path: Path) -> None:
             for hdu in hdul
         ]
 
-    with torchfits.open(str(path)) as hdul:
-        for index, want in enumerate(expected):
-            got = [card.key.strip() for card in hdul[index].header.cards if card.key.strip()]
-            assert got == want, (
-                f"{path.name} HDU {index}: card keywords differ from astropy\n"
-                f"  first difference at "
-                f"{next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))}\n"
-                f"  astropy:   {want[:12]}...\n"
-                f"  torchfits: {got[:12]}..."
-            )
+    for index, want in enumerate(expected):
+        header = torchfits.read_header(str(path), index, decompress=False)
+        got = [card.key.strip() for card in header.cards if card.key.strip()]
+        assert got == want, (
+            f"{path.name} HDU {index}: card keywords differ from astropy\n"
+            f"  first difference at "
+            f"{next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))}\n"
+            f"  astropy:   {want[:12]}...\n"
+            f"  torchfits: {got[:12]}..."
+        )

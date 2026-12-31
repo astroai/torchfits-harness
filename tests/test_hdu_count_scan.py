@@ -18,7 +18,7 @@ import pytest
 from astropy.io import fits as astropy_fits
 
 import torchfits
-import torchfits._cpp as cpp
+from torchfits_1x import module_1x
 
 
 @pytest.fixture()
@@ -61,6 +61,7 @@ def test_read_num_hdus_truncated_tail_raises_naming_path(truncated_tail_header):
 
 
 def test_cpp_read_num_hdus_truncated_tail_raises(truncated_tail_header):
+    cpp = module_1x("torchfits._cpp")
     with pytest.raises(RuntimeError):
         cpp.read_num_hdus(truncated_tail_header)
 
@@ -71,12 +72,14 @@ def test_open_truncated_tail_raises(truncated_tail_header):
 
 
 def test_open_and_read_headers_truncated_tail_raises(truncated_tail_header):
+    cpp = module_1x("torchfits._cpp")
     with pytest.raises(RuntimeError) as excinfo:
         cpp.open_and_read_headers(truncated_tail_header, 0)
     assert "trunc_hdr.fits" in str(excinfo.value)
 
 
 def test_get_num_hdus_truncated_tail_raises(truncated_tail_header):
+    cpp = module_1x("torchfits._cpp")
     handle = cpp.open_fits_file(truncated_tail_header, "r")
     try:
         with pytest.raises(RuntimeError):
@@ -91,9 +94,13 @@ def test_clean_three_hdu_scan_exact(three_hdu_file):
     """No false positives: a whole file scans exactly."""
     path = str(three_hdu_file)
     assert torchfits.read_num_hdus(path) == 3
-    assert len(cpp.open_and_read_headers(path, 0)[1]) == 3
     with torchfits.open(path) as hdul:
         assert len(hdul) == 3
+
+
+def test_open_and_read_headers_clean_scan_exact(three_hdu_file):
+    cpp = module_1x("torchfits._cpp")
+    assert len(cpp.open_and_read_headers(str(three_hdu_file), 0)[1]) == 3
 
 
 def test_clean_heap_table_scan_exact(tmp_path):

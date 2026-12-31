@@ -12,8 +12,8 @@ import pytest
 
 torch = pytest.importorskip("torch")
 import torchfits  # noqa: E402
-import torchfits._cpp as cpp  # noqa: E402
 from astropy.io import fits as afits  # noqa: E402
+from torchfits_1x import IS_1X, module_1x  # noqa: E402
 
 _READERS = [
     lambda p: torchfits.read(p),
@@ -120,14 +120,12 @@ def test_vla_descriptor_out_of_heap_detected(tmp_path):
         pass
 
 
-def test_random_groups_explicitly_unsupported(tmp_path):
-    """GROUPS=T must raise a clear error, never decode wrong-shaped data."""
-    path = tmp_path / "groups.fits"
+def _write_groups(path, axes):
     cards = [
         "SIMPLE  =                    T",
         "BITPIX  =                   16",
-        "NAXIS   =                    1",
-        "NAXIS1  =                    4",
+        f"NAXIS   = {len(axes):>20}",
+        *(f"NAXIS{i}  = {axis:>20}" for i, axis in enumerate(axes, 1)),
         "GROUPS  =                    T",
         "PCOUNT  =                    2",
         "GCOUNT  =                    3",
@@ -137,8 +135,25 @@ def test_random_groups_explicitly_unsupported(tmp_path):
     blob += b"\x00" * ((2880 - len(blob) % 2880) % 2880)
     blob += b"\x00" * 2880  # one data unit
     path.write_bytes(blob)
+    return str(path)
+
+
+def test_random_groups_are_not_a_tensor(tmp_path):
+    """Random groups must raise a clear error, never decode wrong-shaped data."""
+    path = _write_groups(tmp_path / "groups.fits", (0, 4))
     with pytest.raises(RuntimeError, match="[Rr]andom [Gg]roups"):
-        torchfits.read_tensor(str(path))
+        torchfits.read_tensor(path)
+
+
+def test_groups_keyword_of_an_image(tmp_path):
+    """GROUPS=T alone does not make random groups: NAXIS1 has to be 0 for that
+    (FITS 4.0, section 6.1). 1.x refuses the file, and 2.0 reads its image."""
+    path = _write_groups(tmp_path / "image.fits", (4,))
+    if IS_1X:
+        with pytest.raises(RuntimeError, match="[Rr]andom [Gg]roups"):
+            torchfits.read_tensor(path)
+    else:
+        assert torchfits.read_tensor(path).tolist() == [0, 0, 0, 0]
 
 
 def test_checksum_detects_corrupted_data(tmp_path):
@@ -217,6 +232,17 @@ def test_truncated_image_subset_raises_not_zeros(tmp_path):
 
     with pytest.raises((RuntimeError, OSError, ValueError)):
         torchfits.read_subset(path, 0, 0, 0, 8, 8)
+    with pytest.raises((RuntimeError, OSError, ValueError)):
+        with torchfits.open_subset_reader(path, hdu=0) as reader:
+            reader(0, 0, 8, 8)
+
+
+def test_truncated_image_subset_of_a_handle_raises(tmp_path):
+    cpp = module_1x("torchfits._cpp")
+    path = str(tmp_path / "trunc_subset.fits")
+    afits.PrimaryHDU(data=np.ones((64, 64), dtype=np.float32)).writeto(path)
+    with open(path, "rb+") as fh:
+        fh.truncate(2880 + 100)
     fh_cpp = cpp.open_fits_file(path, "r")
     try:
         with pytest.raises((RuntimeError, OSError, ValueError)):

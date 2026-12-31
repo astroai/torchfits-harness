@@ -27,6 +27,7 @@ import pytest
 torch = pytest.importorskip("torch")
 import torchfits  # noqa: E402
 from astropy.io import fits  # noqa: E402
+from torchfits_1x import module_1x  # noqa: E402
 
 # SharedReadMeta re-stats a path at most once per interval (default 1000 ms).
 _VALIDATE_INTERVAL_S = 1.2
@@ -127,14 +128,12 @@ def test_reader_cache_generation_rotates_on_shared_meta_invalidation(tmp_path):
     drop handles from an older one, or it keeps decoding with the stale column
     layout (silently wrong values) even after the documented clear.
     """
-    import importlib
-
     from test_reader_cache_freshness import (
         build_format_swap_pair,
         replace_bytes_invisible,
     )
 
-    m = importlib.import_module("torchfits._C")
+    m = module_1x("torchfits._C")
     path, b_bytes = build_format_swap_pair(tmp_path)
 
     first = m.read_fits_table_rows(path, 1, ["A"], 1, -1, False)["A"]
@@ -253,7 +252,7 @@ def test_stale_open_handle_does_not_republish_into_the_shared_cache(tmp_path):
     is a false green, never a false red -- a slower machine revalidates and sees
     the correct file.
     """
-    from torchfits import _C
+    _C = module_1x("torchfits._C")
 
     path = str(tmp_path / "stale_handle.fits")
     fits.PrimaryHDU(np.arange(64, dtype=np.int16).reshape(8, 8)).writeto(

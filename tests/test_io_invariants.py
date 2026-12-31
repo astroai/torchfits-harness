@@ -17,6 +17,7 @@ import torch
 
 import torchfits
 from torchfits.hdu import Header, TableHDURef
+from torchfits_1x import module_1x
 
 
 def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -131,8 +132,8 @@ def test_raw_scale_honored_on_return_header_fallback(tmp_path: Path) -> None:
 
 
 def test_cpp_getattr_rejects_undocumented_names() -> None:
-    import torchfits._C as native
-    import torchfits._cpp as cpp
+    native = module_1x("torchfits._C")
+    cpp = module_1x("torchfits._cpp")
 
     assert hasattr(native, "HAS_BZIP2")
     with pytest.raises(AttributeError):
@@ -713,4 +714,3 @@ def test_hdu_metadata_is_not_confused_by_a_moved_cursor(tmp_path: Path) -> None:
     # The same file, read one HDU per call, must agree with the shuffled pass.
     for k, expected in enumerate(shapes, start=1):
         assert tuple(torchfits.read(path, hdu=k).shape) == expected
-

@@ -23,6 +23,12 @@ Do not add torchfits back to the lock, do not path-depend on a
 torchfits checkout, do not put a torchfits checkout on `PYTHONPATH`, and do
 not vendor CFITSIO. Record the subject with `python -c "import torchfits_harness; print(torchfits_harness.subject())"`.
 
+The suite runs with torchfits 1.x and with 2.0, which is written in Rust and has
+no `torchfits._C`, `_core` or `_cpp`. Test what a user calls, on public functions.
+A test of the inside of 1.x gets its module from `module_1x()` in
+`tests/torchfits_1x.py`, which skips with 2.0; `IS_1X` is for a result that
+differs on purpose.
+
 Pixi sets `PYTHONNOUSERSITE=1`. Do not install into `~/.local`.
 
 ## Verify

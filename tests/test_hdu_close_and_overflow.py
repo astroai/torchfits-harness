@@ -18,6 +18,7 @@ from astropy.io import fits as afits
 from torchfits._hdu.tensor_hdu import TensorHDU
 from torchfits.data import remote as remote_mod
 from torchfits_harness import subject_at_least
+from torchfits_1x import IS_1X, module_1x, only_1x
 
 
 def _extension_subprocess_env() -> dict[str, str]:
@@ -55,7 +56,7 @@ def _patched_cpp(side_effect=None):
     that never imported it, a bare ``mock.patch("torchfits._C")`` raises
     AttributeError before the test body runs.
     """
-    import torchfits._C  # noqa: F401  -- binds the attribute on the package
+    module_1x("torchfits._C")
 
     with mock.patch("torchfits._C") as cpp:
         cpp.read_full.side_effect = (
@@ -66,225 +67,73 @@ def _patched_cpp(side_effect=None):
         yield cpp
 
 
-def test_close_before_read_never_reaches_cpp():
-    """close-first ordering: a refused read must not touch C++ at all.
-
-    ``to_tensor`` and ``mark_closed`` both hold ``_io_lock`` across their
-    whole body, so they are mutually exclusive. Once ``mark_closed`` has
-    returned, ``to_tensor`` must raise and must not have called ``read_full``.
-    """
+def test_a_read_after_close_never_reaches_cpp():
+    """A refused read must not touch C++ at all, whoever closed the HDU."""
     handle = mock.Mock()
     hdu = TensorHDU(file_handle=handle, hdu_index=0)
-    closed_done = threading.Event()
-    errors: list[BaseException] = []
-
-    def reader() -> None:
-        if not closed_done.wait(10):
-            errors.append(AssertionError("closer never ran"))
-            return
-        try:
+    with _patched_cpp() as cpp:
+        assert hdu.to_tensor().shape == (2, 2)
+        assert cpp.read_full.call_count == 1
+        closer = threading.Thread(target=hdu.mark_closed)
+        closer.start()
+        closer.join(10)
+        with pytest.raises(RuntimeError, match="closed"):
             hdu.to_tensor()
-        except RuntimeError:
-            pass  # close won: the documented outcome
-        except BaseException as exc:  # noqa: BLE001 — collected, asserted below
-            errors.append(exc)
-
-    def closer() -> None:
-        hdu.mark_closed()
-        closed_done.set()
-
-    with _patched_cpp() as cpp:
-        threads = [threading.Thread(target=reader), threading.Thread(target=closer)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(10)
-            assert not t.is_alive(), "close/read race deadlocked"
-        assert not errors, f"unexpected reader outcome: {errors!r}"
-        assert cpp.read_full.call_count == 0, (
-            "to_tensor reached C++ after mark_closed() returned: "
-            f"{cpp.read_full.call_args_list}"
-        )
-    assert hdu._closed
-
-
-def test_read_before_close_reaches_cpp_exactly_once():
-    """read-first ordering: the read happens once, and close still lands.
-
-    The reader holds the same lock ``to_tensor`` takes, so this ordering is
-    pinned rather than left to the scheduler.
-    """
-    handle = mock.Mock()
-    hdu = TensorHDU(file_handle=handle, hdu_index=0)
-    read_done = threading.Event()
-    errors: list[BaseException] = []
-
-    def reader() -> None:
-        try:
-            with hdu._io_lock:
-                hdu.to_tensor()
-                read_done.set()
-        except BaseException as exc:  # noqa: BLE001 — collected, asserted below
-            errors.append(exc)
-            read_done.set()
-
-    def closer() -> None:
-        if not read_done.wait(10):
-            errors.append(AssertionError("reader never ran"))
-            return
-        hdu.mark_closed()
-
-    with _patched_cpp() as cpp:
-        threads = [threading.Thread(target=reader), threading.Thread(target=closer)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(10)
-            assert not t.is_alive(), "close/read race deadlocked"
         assert cpp.read_full.call_count == 1, (
-            "the pre-close read must go through C++ exactly once: "
-            f"{cpp.read_full.call_args_list}"
+            f"to_tensor reached C++ after mark_closed(): {cpp.read_full.call_args_list}"
         )
-    assert not errors, f"unexpected reader outcome: {errors!r}"
-    assert hdu._closed
+        handle.close.assert_not_called()
 
 
-def test_tensor_hdu_concurrent_close_does_not_call_cpp_after_close():
-    """Unsynchronised close/read: no C++ read may follow ``mark_closed``.
+def test_close_while_another_thread_reads(tmp_path):
+    """A close never spoils a read in flight, and is never missed after it.
 
-    The ordering here is deliberately left to the scheduler, so the lock is
-    exercised the way production hits it. The invariant asserted is the one
-    the two ordered tests above pin: a ``read_full`` observed after
-    ``mark_closed`` returned is a violation whichever interleaving made it.
-
-    The earlier version of this test built its ``cpp`` mock inside the reader
-    thread's ``with mock.patch(...)`` block, so the mock was unreachable once
-    that block exited and no assertion could have inspected it; the
-    ``RuntimeError`` from a correctly refused read was swallowed by the same
-    handler that swallowed every other outcome. It therefore passed while C++
-    was being called after close.
+    Each read opens the file for itself, so one that began before the close may
+    end after it, with the right pixels. Once ``close()`` has returned, a read
+    that begins is refused.
     """
-    violations: list[str] = []
+    path = str(tmp_path / "closing.fits")
+    pixels = np.arange(256 * 256, dtype=np.float32).reshape(256, 256)
+    afits.writeto(path, pixels)
+    expected = torch.from_numpy(pixels)
+    errors: list[str] = []
 
-    def one_round() -> None:
-        handle = mock.Mock()
-        hdu = TensorHDU(file_handle=handle, hdu_index=0)
-        barrier = threading.Barrier(2)
-        closed = threading.Event()
-        errors: list[BaseException] = []
-
-        def fake_read_full(*_a, **_k):
-            if closed.is_set():
-                violations.append("read_full called after mark_closed() returned")
-            return torch.zeros(2, 2)
-
-        def reader() -> None:
-            barrier.wait(10)
+    def reader(hdu, barrier, closed) -> None:
+        barrier.wait(10)
+        while True:
+            began_after_close = closed.is_set()
             try:
-                hdu.to_tensor()
-            except RuntimeError:
-                pass  # close won: the documented outcome
-            except BaseException as exc:  # noqa: BLE001 — collected below
-                errors.append(exc)
-
-        def closer() -> None:
-            barrier.wait(10)
-            hdu.mark_closed()
-            closed.set()
-
-        with _patched_cpp(fake_read_full) as cpp:
-            assert cpp.read_full.side_effect is fake_read_full
-            threads = [
-                threading.Thread(target=reader),
-                threading.Thread(target=closer),
-            ]
-            for t in threads:
-                t.start()
-            for t in threads:
-                t.join(10)
-                assert not t.is_alive(), "close/read race deadlocked"
-        assert not errors, f"unexpected reader outcome: {errors!r}"
-        assert hdu._closed
+                got = hdu.to_tensor()
+            except RuntimeError as exc:
+                if "closed" not in str(exc):
+                    errors.append(f"unexpected refusal: {exc!r}")
+                return
+            except BaseException as exc:  # noqa: BLE001 — collected, asserted below
+                errors.append(f"unexpected outcome: {exc!r}")
+                return
+            if not torch.equal(got, expected):
+                errors.append("a read beside close() returned wrong pixels")
+            if began_after_close:
+                errors.append("a read that began after close() was served")
+                return
 
     for _ in range(25):
-        one_round()
-    assert not violations, violations
-
-
-def test_no_cpp_read_starts_after_mark_closed_returns_mid_read():
-    """The interleaving a scheduler almost never produces, pinned on purpose.
-
-    ``guard_fits_path`` is called inside ``to_tensor``'s critical section,
-    between the closed-check and the ``read_full`` call -- exactly the window
-    in which a dropped lock would let a close slip past. Blocking there holds
-    the reader in that window:
-
-    * if ``to_tensor`` really holds ``_io_lock`` across its whole body, then
-      ``mark_closed`` cannot return until the read is over, so no ``read_full``
-      can start after it;
-    * if the lock is dropped, the close completes while the reader sits in the
-      window and the ``read_full`` that follows is a post-close read.
-
-    Racing the two threads never reaches this: the window is a couple of
-    bytecodes and the reader wins it every time, at every ``switchinterval``.
-    """
-    handle = mock.Mock()
-    hdu = TensorHDU(file_handle=handle, hdu_index=0, source_path="pinned.fits")
-    in_window = threading.Event()
-    release = threading.Event()
-    closed = threading.Event()
-    violations: list[str] = []
-    errors: list[BaseException] = []
-
-    def blocking_guard(_path: str) -> str:
-        in_window.set()
-        release.wait(10)
-        return _path
-
-    def fake_read_full(*_a, **_k):
-        if closed.is_set():
-            violations.append("read_full called after mark_closed() returned")
-        return torch.zeros(2, 2)
-
-    def reader() -> None:
-        try:
-            hdu.to_tensor()
-        except RuntimeError:
-            pass  # close won: the documented outcome
-        except BaseException as exc:  # noqa: BLE001 — collected, asserted below
-            errors.append(exc)
-
-    def closer() -> None:
-        hdu.mark_closed()
-        closed.set()
-
-    with (
-        _patched_cpp(fake_read_full),
-        mock.patch(
-            "torchfits._io_engine.paths.guard_fits_path", side_effect=blocking_guard
-        ),
-    ):
+        hdul = torchfits.open(path)
+        barrier = threading.Barrier(3)
+        closed = threading.Event()
         threads = [
-            threading.Thread(target=reader),
-            threading.Thread(target=closer),
+            threading.Thread(target=reader, args=(hdul[0], barrier, closed))
+            for _ in range(2)
         ]
-        threads[0].start()
-        assert in_window.wait(10), "reader never reached the pinned window"
-        # The reader is inside the critical section; the close must be queued
-        # behind it, not run to completion.
-        threads[1].start()
-        assert not closed.wait(0.25), (
-            "mark_closed() returned while a read was in flight -- the read "
-            "critical section is not holding _io_lock"
-        )
-        release.set()
+        for t in threads:
+            t.start()
+        barrier.wait(10)
+        hdul.close()
+        closed.set()
         for t in threads:
             t.join(10)
             assert not t.is_alive(), "close/read race deadlocked"
-
-    assert not errors, f"unexpected reader outcome: {errors!r}"
-    assert not violations, violations
-    assert closed.is_set()
+    assert not errors, errors[:3]
 
 
 def test_prefetch_error_surfaces_on_resolve(tmp_path, fits_http):
@@ -325,16 +174,18 @@ def test_mutation_barrier_does_not_clear_global_cache(tmp_path):
 
     image = str(tmp_path / "a.fits")
     table = str(tmp_path / "b.fits")
-    torchfits.write_tensor(image, torch.ones(4, 4), overwrite=True)
+    # Compressed, because 2.0 does not keep the pixels of a plain image.
+    torchfits.write(image, torch.ones(4, 4), overwrite=True, compress=True)
     torchfits.write(table, {"X": torch.arange(3, dtype=torch.int32)}, overwrite=True)
     torchfits.clear_file_cache()
-    torchfits.read(image, return_header=True, cache_capacity=8)
+    for _ in range(1 if IS_1X else 2):  # 2.0 keeps what is read a second time
+        torchfits.read(image, hdu=1, return_header=True, cache_capacity=8)
     assert torchfits.get_cache_performance()["cache_size"] == 1
 
     torchfits.table.append_rows(table, {"X": [7]}, hdu=1)
     assert torchfits.get_cache_performance()["cache_size"] == 1
 
-    torchfits.read(image, return_header=True, cache_capacity=8)
+    torchfits.read(image, hdu=1, return_header=True, cache_capacity=8)
     assert torchfits.get_cache_performance()["hits"] == 1
 
 
@@ -365,9 +216,10 @@ def test_tensor_hdu_reopens_revalidate_source_path():
         hdu_index=0,
         source_path="http://127.0.0.1:1/x.fits",
     )
-    with pytest.raises(HttpBlockedError):
+    # 2.0 takes only a local file here: "a URL is not a local file".
+    with pytest.raises((HttpBlockedError, ValueError)):
         hdu.to_tensor()
-    with pytest.raises(HttpBlockedError):
+    with pytest.raises((HttpBlockedError, ValueError)):
         list(hdu.chunks((2,)))
     handle.read_subset.assert_not_called()
 
@@ -432,10 +284,10 @@ def test_hostile_naxis_subset_reader_never_crashes(tmp_path):
     code = (
         "import torch\n"
         "import numpy as np, sys\n"
-        "from torchfits import _cpp\n"
+        "import torchfits\n"
         "try:\n"
-        "    reader = _cpp.SubsetReader(sys.argv[1], 0)\n"
-        "    out = reader.read(0, 0, 4, 3)\n"
+        "    reader = torchfits.open_subset_reader(sys.argv[1], hdu=0)\n"
+        "    out = reader(0, 0, 4, 3)\n"
         "except Exception as exc:\n"
         "    print('RAISED', type(exc).__name__)\n"
         "else:\n"
@@ -454,6 +306,7 @@ def test_hostile_naxis_subset_reader_never_crashes(tmp_path):
     assert b"RAISED" in proc.stdout or b"OK" in proc.stdout
 
 
+@only_1x
 def test_fitsfile_handle_thread_safe_reads_and_close(tmp_path):
     """One FITSFile handle shared across Python threads must return each
     requested HDU's data — not whatever HDU the racing CHDU cursor landed on

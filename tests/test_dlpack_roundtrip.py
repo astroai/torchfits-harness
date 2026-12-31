@@ -1,12 +1,9 @@
-import importlib
 import os
 
 import numpy as np
 import pytest
 
-
-def _m():
-    return importlib.import_module("torchfits._C")
+import torchfits
 
 
 def test_strided_update_rows_buffered_roundtrip(tmp_path):
@@ -30,7 +27,7 @@ def test_strided_update_rows_buffered_roundtrip(tmp_path):
 
     view = np.arange(16, dtype=np.int32)[::2]  # stride-2, 8 visible elements
     assert view.strides == (8,)
-    _m().update_fits_table_rows(path, 1, {"ID": view}, 1, 8)
+    torchfits.table.update_rows(path, {"ID": view}, row_slice=(0, 8), mmap=False)
 
     with fits.open(path, mode="readonly") as hdul:
         got = np.asarray(hdul[1].data["ID"])
@@ -52,7 +49,7 @@ def test_strided_append_rows_roundtrip(tmp_path):
     ).writeto(path, overwrite=True)
 
     view = np.arange(16, dtype=np.int32)[::2]
-    _m().append_fits_table_rows(path, 1, {"ID": view})
+    torchfits.table.append_rows(path, {"ID": view})
 
     with fits.open(path, mode="readonly") as hdul:
         got = np.asarray(hdul[1].data["ID"])
@@ -96,7 +93,7 @@ def test_append_rows_unaligned_bit_repeat_roundtrip(tmp_path):
         ]
     ).writeto(path, overwrite=True)
 
-    _m().append_fits_table_rows(path, 1, {"FLAGS": want[n_existing:]})
+    torchfits.table.append_rows(path, {"FLAGS": want[n_existing:]})
 
     with fits.open(path, mode="readonly") as hdul:
         got = np.asarray(hdul[1].data["FLAGS"], dtype=bool)
@@ -128,7 +125,7 @@ def test_update_rows_unaligned_bit_repeat_roundtrip(tmp_path):
         [[(r * repeat + b) % 3 == 0 for b in range(repeat)] for r in range(nrows)],
         dtype=bool,
     )
-    _m().update_fits_table_rows(path, 1, {"FLAGS": want}, 1, nrows)
+    torchfits.table.update_rows(path, {"FLAGS": want}, (0, nrows), mmap=False)
 
     with fits.open(path, mode="readonly") as hdul:
         got = np.asarray(hdul[1].data["FLAGS"], dtype=bool)
@@ -140,11 +137,11 @@ def test_write_table_unknown_type_raises(tmp_path):
     path = str(tmp_path / "tt.fits")
     payload = {"A": np.array([1, 2], dtype=np.int32)}
     with pytest.raises(ValueError):
-        _m().write_fits_table(path, payload, {}, True, None, "asccii")
+        torchfits.table.write(path, payload, table_type="asccii", overwrite=True)
 
     # Accepted spellings keep working (case-insensitive).
     for kind in ("binary", "ascii", "Binary", "ASCII"):
-        _m().write_fits_table(path, payload, {}, True, None, kind)
+        torchfits.table.write(path, payload, table_type=kind, overwrite=True)
         assert os.path.exists(path)
 
 
@@ -166,8 +163,9 @@ def test_zero_length_vla_rows_roundtrip(tmp_path):
         ]
     ).writeto(path, overwrite=True)
 
-    _m().append_fits_table_rows(path, 1, {"VLA": [np.array([], dtype=np.int16)]})
-    _m().update_fits_table_rows(path, 1, {"VLA": [np.array([], dtype=np.int16)]}, 2, 1)
+    empty = {"VLA": [np.array([], dtype=np.int16)]}
+    torchfits.table.append_rows(path, empty)
+    torchfits.table.update_rows(path, empty, (1, 2))
 
     with fits.open(path, mode="readonly") as hdul:
         got = [np.asarray(r).tolist() for r in hdul[1].data["VLA"]]

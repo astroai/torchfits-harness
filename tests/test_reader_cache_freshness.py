@@ -15,7 +15,6 @@ reader must never serve data decoded from a previous file generation:
 from __future__ import annotations
 
 import ctypes
-import importlib
 import os
 
 import numpy as np
@@ -23,6 +22,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 import torchfits  # noqa: E402
+from torchfits_1x import IS_1X, module_1x  # noqa: E402
 
 
 def _write_table(path: str, values: list[int]) -> None:
@@ -33,14 +33,17 @@ def _write_table(path: str, values: list[int]) -> None:
     )
 
 
-def _read_binding(path: str, kind: str):
-    """Read column A through the raw binding cache path."""
-    m = importlib.import_module("torchfits._C")
-    if kind == "full":
-        return m.read_fits_table(path, 1, ["A"], False)["A"].tolist()
-    if kind == "numpy":
-        return m.read_fits_table_rows_numpy(path, 1, ["A"], 1, -1, False)["A"].tolist()
-    return m.read_fits_table_rows(path, 1, ["A"], 1, -1, kind == "mmap")["A"].tolist()
+def _read_column(path: str, kind: str) -> list:
+    """Column A through one of the routes that keep a reader of the file."""
+    if kind == "arrow":
+        return torchfits.table.read(path, hdu=1, columns=["A"])["A"].to_pylist()
+    if kind == "read":
+        return torchfits.read(path, hdu=1)["A"].tolist()
+    return _read_rows(path, kind == "mmap").tolist()
+
+
+def _read_rows(path: str, mmap: bool = False):
+    return torchfits.table.read_torch(path, hdu=1, columns=["A"], mmap=mmap)["A"]
 
 
 def build_format_swap_pair(directory) -> tuple[str, bytes]:
@@ -105,7 +108,7 @@ def replace_bytes_invisible(path: str, new_bytes: bytes) -> None:
     ), "replacement must be invisible to the caches' stat identity check"
 
 
-@pytest.mark.parametrize("kind", ["buffered", "mmap", "numpy", "full"])
+@pytest.mark.parametrize("kind", ["buffered", "mmap", "arrow", "read"])
 def test_read_sees_os_replaced_file(tmp_path, kind):
     """A cached reader must drop when the path is replaced (new inode).
 
@@ -114,13 +117,13 @@ def test_read_sees_os_replaced_file(tmp_path, kind):
     """
     path = str(tmp_path / "rep.fits")
     _write_table(path, [1, 2, 3])
-    assert _read_binding(path, kind) == [1, 2, 3]
+    assert _read_column(path, kind) == [1, 2, 3]
 
     tmp = str(tmp_path / "b.fits")
     _write_table(tmp, [7, 8, 9, 10])
     os.replace(tmp, path)
 
-    assert _read_binding(path, kind) == [7, 8, 9, 10], "stale rows after os.replace"
+    assert _read_column(path, kind) == [7, 8, 9, 10], "stale rows after os.replace"
 
 
 def test_clear_cache_reaches_thread_local_reader_cache(tmp_path):
@@ -132,7 +135,7 @@ def test_clear_cache_reaches_thread_local_reader_cache(tmp_path):
     ``SharedReadMeta``; the reader cache must observe that generation bump and
     refuse the cached handle instead of silently serving the old decode.
     """
-    m = importlib.import_module("torchfits._C")
+    m = module_1x("torchfits._C")
     path, b_bytes = build_format_swap_pair(tmp_path)
 
     first = m.read_fits_table_rows(path, 1, ["A"], 1, -1, False)["A"]
@@ -320,12 +323,18 @@ def test_reader_cache_does_not_leak_per_cached_read(tmp_path):
         pytest.skip(blind)
     live = _live_alloc_bytes()
 
-    m = importlib.import_module("torchfits._C")
     path = str(tmp_path / "leak.fits")
     _write_table(path, [1, 2, 3])
 
-    def read_once() -> None:
-        m.read_fits_table_rows(path, 1, ["A"], 1, -1, False)
+    if IS_1X:
+        m = module_1x("torchfits._C")
+
+        def read_once() -> None:
+            m.read_fits_table_rows(path, 1, ["A"], 1, -1, False)
+    else:
+
+        def read_once() -> None:
+            _read_rows(path)
 
     for _ in range(500):  # warm every per-call allocator arena
         read_once()

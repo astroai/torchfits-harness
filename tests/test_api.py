@@ -10,6 +10,7 @@ import pytest
 import torch
 
 import torchfits
+from torchfits_1x import IS_1X, module_1x
 
 
 def test_root_all_has_unique_names():
@@ -107,10 +108,14 @@ class TestMainAPI:
         finally:
             os.unlink(filepath)
 
-    def test_read_tensor_rejects_auto_hdu(self):
-        """Specialized tensor API should require explicit HDU index."""
-        filepath, _ = self.create_test_fits()
+    def test_read_tensor_auto_hdu(self):
+        """1.x's tensor API wants an explicit HDU; 2.0 takes "auto" as read() does."""
+        filepath, expected = self.create_test_fits()
         try:
+            if not IS_1X:
+                got = torchfits.read_tensor(filepath, hdu="auto", mmap=False)
+                np.testing.assert_array_equal(got.numpy(), expected)
+                return
             with pytest.raises(ValueError, match="non-negative integer"):
                 torchfits.read_tensor(filepath, hdu="auto", mmap=False)  # type: ignore[arg-type]
         finally:
@@ -379,7 +384,7 @@ class TestMainAPI:
             shape=(64, 64), dtype=np.float64
         )
 
-        import torchfits._cpp as cpp
+        cpp = module_1x("torchfits._cpp")
 
         try:
             baseline = cpp.read_full_raw(filepath, 0, False)
@@ -395,7 +400,7 @@ class TestMainAPI:
 
     def test_cpp_unmapped_raw_reads_int64_image(self):
         """The raw reader supports FITS BITPIX=64 images."""
-        import torchfits._cpp as cpp
+        cpp = module_1x("torchfits._cpp")
 
         filepath, expected_data = self.create_test_fits(shape=(7, 9), dtype=np.int64)
 
@@ -528,21 +533,31 @@ class TestTableAPI:
         finally:
             os.unlink(filepath)
 
-    def test_read_torch_rejects_auto_hdu(self):
-        """Specialized table API should require explicit HDU index or EXTNAME."""
+    def test_read_torch_auto_hdu(self):
+        """1.x's table API wants an explicit HDU; 2.0 takes "auto" as read() does."""
         filepath = self.create_test_table(128)
 
         try:
+            if not IS_1X:
+                data = torchfits.table.read_torch(filepath, hdu="auto")
+                assert data["ID"].tolist() == list(range(128))
+                return
             with pytest.raises(ValueError, match="explicit table HDU"):
                 torchfits.table.read_torch(filepath, hdu="auto")
         finally:
             os.unlink(filepath)
 
-    def test_read_torch_rows_rejects_auto_hdu(self):
-        """Specialized table row API should require explicit HDU index or EXTNAME."""
+    def test_read_torch_rows_auto_hdu(self):
+        """As test_read_torch_auto_hdu, for a window of the rows."""
         filepath = self.create_test_table(128)
 
         try:
+            if not IS_1X:
+                data = torchfits.table.read_torch(
+                    filepath, hdu="auto", start_row=1, num_rows=5
+                )
+                assert data["ID"].tolist() == [0, 1, 2, 3, 4]
+                return
             with pytest.raises(ValueError, match="explicit table HDU"):
                 torchfits.table.read_torch(
                     filepath, hdu="auto", start_row=1, num_rows=5

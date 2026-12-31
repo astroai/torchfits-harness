@@ -12,8 +12,8 @@ R2-047 to_arrow / to_polars accepted a misspelled ``vla_policy`` whenever the
 import pytest
 import torch
 
-from torchfits._hdu.card import _is_string_typed, _reassemble_longstr_cards
 from torchfits.header_parser import fast_parse_header_cards
+from torchfits_1x import module_1x
 
 CHAIN_VALUES = {
     # name -> value written by astropy, which splits anything over 68 chars
@@ -51,6 +51,12 @@ def _expected_pairs():
             if not rest:
                 break
     return pairs
+
+
+def _reassemble_longstr_cards(cards):
+    """1.x's own function on the cards of its C++ reader. 2.0 joins the chain
+    in Rust, and only the tests that read a file have something to check."""
+    return module_1x("torchfits._hdu.card")._reassemble_longstr_cards(cards)
 
 
 # --------------------------------------------------------------------------
@@ -153,6 +159,7 @@ def test_an_orphan_continue_after_a_number_stays_visible():
 
 def test_string_typed_is_still_false_for_an_unmarked_numeric_value():
     """The remaining role of the predicate, unchanged by R2-046."""
+    _is_string_typed = module_1x("torchfits._hdu.card")._is_string_typed
     assert _is_string_typed("NUM", "12345") is False
     assert _is_string_typed("NUM", "T") is False
     assert _is_string_typed("NUM", "F") is False
@@ -163,17 +170,29 @@ def test_string_typed_is_still_false_for_an_unmarked_numeric_value():
     assert _is_string_typed("HISTORY", "some text") is True
 
 
+def test_the_parser_of_header_text_joins_every_chain(tmp_path):
+    """``header_parser`` gets the 80-byte cards of the file, and no more."""
+    path = _write_longstrn_file(tmp_path / "text.fits")
+    with open(path, "rb") as file:
+        text = file.read().decode("latin-1")
+    text = text[: text.index("END" + " " * 77) + 80]
+    cards = {k: v for k, v, _c in fast_parse_header_cards(text)}
+    for key, value in CHAIN_VALUES.items():
+        assert cards[key] == value
+
+
 def test_the_two_reassembly_implementations_agree(tmp_path):
     """header_parser's lax join and the card module must reach one answer."""
+    cpp = module_1x("torchfits._C")
     import torchfits
 
     path = _write_longstrn_file(tmp_path / "both.fits")
     torchfits.clear_file_cache()
     raw = torchfits._core_api.read_header_string(path, 0)
     lax = {k: v for k, v, _c in fast_parse_header_cards(raw)}
-    handle = torchfits._C.open_fits_file(path, "r")
+    handle = cpp.open_fits_file(path, "r")
     try:
-        triples = torchfits._C.read_header(handle, 0)
+        triples = cpp.read_header(handle, 0)
     finally:
         handle.close()
     strict = {c.key: c.value for c in _reassemble_longstr_cards(triples)}

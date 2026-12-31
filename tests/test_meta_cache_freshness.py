@@ -13,7 +13,8 @@ import pytest
 from astropy.io import fits
 
 import torchfits
-from torchfits._io_engine import caches, hdu_api, image_meta
+from torchfits._io_engine import caches, hdu_api
+from torchfits_1x import module_1x, only_1x
 
 # SharedReadMeta re-stats a path at most once per interval (default 1000 ms),
 # which is the only way it can notice a file disappear. Same wait the shared
@@ -109,6 +110,7 @@ def test_autodetect_negative_result_stays_fresh(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+@only_1x
 def test_signature_rule_separates_a_gone_file_from_a_never_statable_one(tmp_path):
     """The four (stored, current) combinations, pinned by the rule's contract."""
     real = str(tmp_path / "gone.fits")
@@ -231,6 +233,7 @@ def test_extended_syntax_path_keeps_its_caches(tmp_path):
     file's signature ("io: Validate cached reads of file.fits[N] and file://
     paths against the file"), so they stay live until that file changes.
     """
+    image_meta = module_1x("torchfits._io_engine.image_meta")
     mef = str(tmp_path / "mef.fits")
     fits.HDUList(
         [
@@ -294,6 +297,7 @@ _HELPER_NAMES = frozenset({"signature_cached_get", "_sig_get"})
 _READ_METHODS = frozenset({"get", "__getitem__"})
 
 
+@only_1x
 def test_signature_validated_reads_all_go_through_one_helper():
     """One implementation of the staleness rule, so one place to get it right.
 
@@ -401,6 +405,7 @@ def test_image_meta_cache_rotates_on_replacement(tmp_path):
     whatever the Python cache did -- which is how it was green for the
     mutation above.
     """
+    image_meta = module_1x("torchfits._io_engine.image_meta")
     path = str(tmp_path / "meta_rot.fits")
     fits.PrimaryHDU(np.zeros((2, 2), dtype=np.float32)).writeto(path, overwrite=True)
 

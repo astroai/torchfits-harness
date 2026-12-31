@@ -7,6 +7,7 @@ import torch
 fits = pytest.importorskip("astropy.io.fits")
 
 import torchfits  # noqa: E402
+from torchfits_1x import IS_1X
 
 
 def test_astropy_image_hdulist_header_and_scaled_workflows_match_torchfits(
@@ -143,11 +144,10 @@ def test_astropy_vla_table_mmap_updates_are_explicit(tmp_path) -> None:
     table = torchfits.table.read_torch(path.as_posix(), hdu=1, mmap=True)
     assert table["VLA"][0].tolist() == [1, 2]
 
-    # VLA mmap updates remain explicitly unsupported by design (heap pointer
-    # indirection cannot be safely patched in-place via mmap).
-    with pytest.raises(
-        ValueError, match="mmap table updates do not support variable-length-array"
-    ):
+    # VLA mmap updates are explicitly unsupported by design in 1.x (heap pointer
+    # indirection cannot be safely patched in-place via mmap). 2.0 makes them, and
+    # whoever reads the file next finds the new cell.
+    def update() -> None:
         torchfits.table.update_rows(
             path.as_posix(),
             {"VLA": [np.array([9, 10], dtype=np.int32)]},
@@ -155,6 +155,17 @@ def test_astropy_vla_table_mmap_updates_are_explicit(tmp_path) -> None:
             hdu=1,
             mmap=True,
         )
+
+    if IS_1X:
+        with pytest.raises(
+            ValueError, match="mmap table updates do not support variable-length-array"
+        ):
+            update()
+        return
+    update()
+    with fits.open(path) as hdul:
+        assert hdul[1].data["ID"].tolist() == [1]
+        assert hdul[1].data["VLA"][0].tolist() == [9, 10]
 
 
 def test_astropy_complex_bit_string_mmap_updates_roundtrip_match_astropy(

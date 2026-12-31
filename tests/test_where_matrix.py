@@ -11,6 +11,7 @@ import pytest
 from astropy.io import fits
 
 import torchfits.table as table
+from torchfits_1x import IS_1X
 
 
 @pytest.fixture(scope="module")
@@ -110,12 +111,14 @@ def test_matrix_read_torch_agrees(matrix_fits, pred, expected):
     assert _read_torch_ids(matrix_fits, pred, mmap=False) == expected
 
 
-@pytest.mark.parametrize(
-    "pred", ["NULJ IN (-3, -1)", "NOT ID == 2", "NULJ IS NULL", "NULJ IS NOT NULL"]
-)
-def test_matrix_read_torch_rejects_full_dialect(matrix_fits, pred):
-    """Documented contract: read_torch(where=) raises ValueError on OR / IN /
-    NOT / IS NULL spellings."""
+@pytest.mark.parametrize("pred,expected", FULL_DIALECT_CASES[len(SIMPLE_CASES) :])
+def test_matrix_read_torch_and_the_full_dialect(matrix_fits, pred, expected):
+    """Documented contract: read_torch(where=) of 1.x raises ValueError on OR / IN /
+    NOT / IS NULL spellings, and that of 2.0 takes all that table.read takes."""
+    if not IS_1X:
+        assert _read_torch_ids(matrix_fits, pred) == expected
+        assert _read_torch_ids(matrix_fits, pred, mmap=False) == expected
+        return
     with pytest.raises(ValueError):
         _read_torch_ids(matrix_fits, pred)
 

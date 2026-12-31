@@ -9,6 +9,7 @@ from astropy.io import fits
 from astropy.table import Table
 
 import torchfits
+from torchfits_1x import module_1x
 
 
 def _make_table_file():
@@ -88,8 +89,10 @@ def _make_bit_vla_table_file():
 def test_native_raw_transport_owns_buffers_and_preserves_vla_offsets():
     """The Arrow transport is typed owner-backed memory, not hidden tensors."""
     pytest.importorskip("pyarrow")
-    import torchfits._C as cpp
-    from torchfits._table.arrow_convert import _raw_column_to_numpy
+    cpp = module_1x("torchfits._C")
+    _raw_column_to_numpy = module_1x(
+        "torchfits._table.arrow_convert"
+    )._raw_column_to_numpy
 
     path = _make_bit_vla_table_file()
     try:
@@ -164,7 +167,7 @@ def test_arrow_cpp_backend_matches_default():
     pytest.importorskip("pyarrow")
     path = _make_table_file()
     try:
-        import torchfits._cpp as cpp
+        cpp = module_1x("torchfits._cpp")
 
         if not hasattr(cpp, "read_fits_table_rows"):
             pytest.skip("cpp table backend not available")
@@ -887,7 +890,7 @@ def test_bit_and_vla_columns_readable():
 def test_cpp_vla_returns_flat_tuple():
     path = _make_bit_vla_table_file()
     try:
-        import torchfits._cpp as cpp
+        cpp = module_1x("torchfits._cpp")
 
         chunk = cpp.read_fits_table_rows_numpy(path, 1, ["VLA"], 1, -1, False)
         assert "VLA" in chunk
@@ -1303,7 +1306,9 @@ def test_chunk_repeat1_vector_surfaces_scalar():
     """Repeat-1 TFORM chunks surface Arrow scalars, matching read() (r5c-03)."""
     pa = pytest.importorskip("pyarrow")
 
-    from torchfits._table.arrow_convert import _chunk_to_record_batch
+    _chunk_to_record_batch = module_1x(
+        "torchfits._table.arrow_convert"
+    )._chunk_to_record_batch
 
     values = np.arange(6, dtype=np.int32).reshape(3, 2)[:, :1]  # (3, 1)
     for tform in ("1J", "J"):
@@ -1332,7 +1337,9 @@ def test_chunk_repeat1_tensor_surfaces_scalar():
     """The torch tensor route agrees with the numpy route (r5c-03)."""
     pa = pytest.importorskip("pyarrow")
 
-    from torchfits._table.arrow_convert import _chunk_to_record_batch
+    _chunk_to_record_batch = module_1x(
+        "torchfits._table.arrow_convert"
+    )._chunk_to_record_batch
 
     batch = _chunk_to_record_batch(
         {"A": torch.arange(3, dtype=torch.int32).reshape(3, 1)},
@@ -1349,7 +1356,9 @@ def test_chunk_repeat1_bit_surfaces_scalar_bool():
     """A 1-bit column is a scalar boolean, not FixedSizeList<bool>[1] (r5c-03)."""
     pa = pytest.importorskip("pyarrow")
 
-    from torchfits._table.arrow_convert import _chunk_to_record_batch
+    _chunk_to_record_batch = module_1x(
+        "torchfits._table.arrow_convert"
+    )._chunk_to_record_batch
 
     batch = _chunk_to_record_batch(
         {"B": np.zeros((3, 1), np.uint8)},
@@ -1391,7 +1400,9 @@ def test_repeat1_round_trip_agrees_with_astropy(tmp_path):
     from astropy.io import fits as afits
     from astropy.table import Table as AstropyTable
 
-    from torchfits._table.arrow_convert import _chunk_to_record_batch
+    _chunk_to_record_batch = module_1x(
+        "torchfits._table.arrow_convert"
+    )._chunk_to_record_batch
     from torchfits.table import to_astropy
 
     path = tmp_path / "r1j.fits"
@@ -1455,7 +1466,9 @@ def test_chunk_byte_vector_vs_char_dispatch():
     byte vectors (r5c-14)."""
     pa = pytest.importorskip("pyarrow")
 
-    from torchfits._table.arrow_convert import _chunk_to_record_batch
+    _chunk_to_record_batch = module_1x(
+        "torchfits._table.arrow_convert"
+    )._chunk_to_record_batch
 
     values = np.arange(24, dtype=np.uint8).reshape(3, 8)
     for decode in (True, False):
@@ -1768,7 +1781,9 @@ def _unchecked_split(raw):
 
 def test_raw_vla_accepts_well_formed_offsets():
     """Control. Without this the rejections below could pass by rejecting all."""
-    from torchfits._table.arrow_convert import _raw_column_to_numpy
+    _raw_column_to_numpy = module_1x(
+        "torchfits._table.arrow_convert"
+    )._raw_column_to_numpy
 
     flat, offsets = _raw_column_to_numpy(_raw_vla([0, 2, 3, 6]))
     assert flat.tolist() == [1, 2, 3, 4, 5, 6]
@@ -1784,7 +1799,9 @@ def test_raw_vla_offsets_must_start_at_zero():
     """Measured consequence of dropping this guard: every row shifts by one and
     the read returns [[2, 3], [4], [5, 6]] instead of [[1, 2], [3], [4, 5, 6]]
     -- right shape, plausible values, no exception."""
-    from torchfits._table.arrow_convert import _raw_column_to_numpy
+    _raw_column_to_numpy = module_1x(
+        "torchfits._table.arrow_convert"
+    )._raw_column_to_numpy
 
     raw = _raw_vla([1, 3, 4, 7])
     with pytest.raises(ValueError, match="must start at zero"):
@@ -1796,7 +1813,9 @@ def test_raw_vla_offsets_must_start_at_zero():
 def test_raw_vla_offsets_must_be_monotonic():
     """Measured consequence: [[1, 2, 3, 4, 5], [], [3, 4, 5, 6]] -- the middle
     row comes back empty and its neighbours overlap."""
-    from torchfits._table.arrow_convert import _raw_column_to_numpy
+    _raw_column_to_numpy = module_1x(
+        "torchfits._table.arrow_convert"
+    )._raw_column_to_numpy
 
     raw = _raw_vla([0, 5, 2, 6])
     with pytest.raises(ValueError, match="not monotonic"):
@@ -1806,7 +1825,9 @@ def test_raw_vla_offsets_must_be_monotonic():
 
 def test_raw_vla_offsets_must_match_the_declared_row_count():
     """shape says 3 rows, so the offsets buffer must hold 4 entries."""
-    from torchfits._table.arrow_convert import _raw_column_to_numpy
+    _raw_column_to_numpy = module_1x(
+        "torchfits._table.arrow_convert"
+    )._raw_column_to_numpy
 
     with pytest.raises(ValueError, match="declared row count"):
         _raw_column_to_numpy(_raw_vla([0, 2, 3], shape=(3,)))
@@ -1814,7 +1835,9 @@ def test_raw_vla_offsets_must_match_the_declared_row_count():
 
 def test_raw_vla_values_buffer_must_match_the_offsets():
     """The last offset promises 6 int32 values; 8 bytes cannot supply them."""
-    from torchfits._table.arrow_convert import _raw_column_to_numpy
+    _raw_column_to_numpy = module_1x(
+        "torchfits._table.arrow_convert"
+    )._raw_column_to_numpy
 
     with pytest.raises(ValueError, match="raw VLA values buffer has 8 bytes"):
         _raw_column_to_numpy(_raw_vla([0, 2, 3, 6], nbytes=8))
@@ -1823,7 +1846,9 @@ def test_raw_vla_values_buffer_must_match_the_offsets():
 def test_raw_vla_offsets_must_be_int64_aligned():
     """A 20-byte buffer is a truncated offsets array. numpy would read it as
     garbage; the guard names the problem instead."""
-    from torchfits._table.arrow_convert import _raw_column_to_numpy
+    _raw_column_to_numpy = module_1x(
+        "torchfits._table.arrow_convert"
+    )._raw_column_to_numpy
 
     off = np.array([0, 2, 3, 6], dtype=np.int64).tobytes()[:-4]
     raw = _raw_vla([0, 2, 3, 6])

@@ -304,7 +304,8 @@ def test_insert_hdu_compressed_mixed_hdus_roundtrip(tmp_path):
     with torchfits.open(str(path)) as hdul:
         assert len(hdul) == 3
         assert hdul[1].header.get("EXTNAME") == "SCI_INSERT"
-    assert torchfits.read_header(str(path), 1).get("ZIMAGE") is True
+    stored = torchfits.read_header(str(path), 1, decompress=False)
+    assert stored.get("ZIMAGE") is True
     assert torch.equal(torchfits.read(str(path), hdu=0), image)
     assert torch.equal(torchfits.read(str(path), hdu=1), inserted)
     assert torchfits.read(str(path), hdu=2)["ID"].tolist() == [1, 2, 3]
@@ -331,7 +332,8 @@ def test_delete_hdu_compressed_image_only(tmp_path):
     with torchfits.open(str(path)) as hdul:
         assert len(hdul) == 2
     assert torch.equal(torchfits.read(str(path), hdu=1), img1)
-    assert torchfits.read_header(str(path), 1).get("ZIMAGE") is True
+    stored = torchfits.read_header(str(path), 1, decompress=False)
+    assert stored.get("ZIMAGE") is True
 
 
 def test_delete_hdu_compressed_mixed_hdus_roundtrip(tmp_path):

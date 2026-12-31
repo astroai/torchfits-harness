@@ -3,6 +3,7 @@ import pytest
 from astropy.io import fits
 
 import torchfits
+from torchfits_1x import module_1x
 
 
 def create_complex_header(filename):
@@ -85,7 +86,7 @@ def test_fromfile_internal_attribute_error_is_not_silently_rerouted(
     injected there: per-HDU ``read_header_string`` (1.3) and the one-handle
     ``Metadata`` listing that replaced it in the torchfits RC.
     """
-    from torchfits import _core
+    _core = module_1x("torchfits._core")
 
     path = str(tmp_path / "attr.fits")
     fits.PrimaryHDU(data=np.zeros((2, 2), dtype=np.float32)).writeto(

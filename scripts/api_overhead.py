@@ -2,13 +2,13 @@
 """Per-call cost of the public torchfits API, next to the binding underneath it.
 
 A slow benchmark can mean slow I/O or slow Python. This script separates the
-two by timing each public entry point beside the nanobind function it calls, on
+two by timing each public entry point beside the compiled function under it, on
 the same warm file, in the same process:
 
-    public call          binding call
-    torchfits.read_header  _C.read_header_dict
-    torchfits.read_tensor  _C.read_full
-    torchfits.table.read   _C.read_fits_table
+    public call            binding call of 1.x            binding call of 2.0
+    torchfits.read_header  _C.read_header_dict            _native.read_header_dict
+    torchfits.read_tensor  _C.read_full                   _native.read_image
+    torchfits.table.read   _C.read_fits_table_rows_raw    _native.Table.read_arrow
 
 The difference is the Python layer: argument normalisation, cache lookups and
 object construction. It is the part a pure-I/O optimisation cannot touch, which
@@ -37,8 +37,44 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import torchfits  # noqa: E402
-from torchfits import _C  # noqa: E402
 from torchfits import table as tf_table  # noqa: E402
+
+from torchfits_harness import subject_at_least  # noqa: E402
+
+# Public call -> the compiled function that it is timed against.
+_Binding = dict[str, tuple[str, Callable[[str], Any]]]
+
+
+def _binding() -> _Binding:
+    if subject_at_least("2.0"):
+        from torchfits import _native
+
+        return {
+            "header": (
+                "_native.read_header_dict",
+                lambda path: _native.read_header_dict(path, 0),
+            ),
+            "image": ("_native.read_image", lambda path: _native.read_image(path, 0)),
+            "hdus": ("_native.read_num_hdus", _native.read_num_hdus),
+            "rows": (
+                "_native.Table.read_arrow",
+                lambda path: _native.Table(path, 1).read_arrow(None, 0, 1000),
+            ),
+        }
+    from torchfits import _C
+
+    return {
+        "header": ("_C.read_header_dict", lambda path: _C.read_header_dict(path, 0)),
+        "image": ("_C.read_full", lambda path: _C.read_full(path, 0)),
+        "hdus": ("_C.read_num_hdus", _C.read_num_hdus),
+        "rows": (
+            "_C.read_fits_table_rows_raw",
+            lambda path: _C.read_fits_table_rows_raw(path, 1, [], 1, 1000),
+        ),
+    }
+
+
+_BINDING = _binding()
 
 
 def _first_corpus_file(family: str) -> Path | None:
@@ -57,7 +93,9 @@ def _us(fn: Callable[[], Any], *, number: int, repeat: int = 5) -> float:
     """Median µs per call, after one untimed warm-up call."""
     fn()
     timer = timeit.Timer(fn)
-    samples = [elapsed / number for elapsed in timer.repeat(repeat=repeat, number=number)]
+    samples = [
+        elapsed / number for elapsed in timer.repeat(repeat=repeat, number=number)
+    ]
     return statistics.median(samples) * 1e6
 
 
@@ -96,8 +134,8 @@ def measure(
     _measure(
         rows,
         layer="header",
-        call="_C.read_header_dict",
-        fn=lambda: _C.read_header_dict(image_path, 0),
+        call=_BINDING["header"][0],
+        fn=lambda: _BINDING["header"][1](image_path),
         number=number,
         note="binding only; no Header object",
     )
@@ -149,8 +187,8 @@ def measure(
     _measure(
         rows,
         layer="image",
-        call="_C.read_full",
-        fn=lambda: _C.read_full(image_path, 0),
+        call=_BINDING["image"][0],
+        fn=lambda: _BINDING["image"][1](image_path),
         number=max(10, number // 20),
         note="binding only; no wrapper dispatch",
     )
@@ -164,8 +202,8 @@ def measure(
     _measure(
         rows,
         layer="image",
-        call="_C.read_num_hdus",
-        fn=lambda: _C.read_num_hdus(image_path),
+        call=_BINDING["hdus"][0],
+        fn=lambda: _BINDING["hdus"][1](image_path),
         number=number,
         note="binding only",
     )
@@ -176,10 +214,10 @@ def measure(
     _measure(
         rows,
         layer="table",
-        call="_C.read_fits_table_rows_raw",
-        fn=lambda: _C.read_fits_table_rows_raw(table_path, 1, [], 1, 1000),
+        call=_BINDING["rows"][0],
+        fn=lambda: _BINDING["rows"][1](table_path),
         number=max(5, number // 20),
-        note="binding only; numpy dict, 1000 rows",
+        note="binding only, 1000 rows",
     )
     _measure(
         rows,
@@ -245,10 +283,10 @@ def _print(rows: list[dict[str, Any]]) -> None:
 
     print("\nratios (public / binding):")
     for public, raw in (
-        ("torchfits.read_header", "_C.read_header_dict"),
-        ("torchfits.read_tensor", "_C.read_full"),
-        ("torchfits.read_num_hdus", "_C.read_num_hdus"),
-        ("torchfits.table.read (all cols)", "_C.read_fits_table_rows_raw"),
+        ("torchfits.read_header", _BINDING["header"][0]),
+        ("torchfits.read_tensor", _BINDING["image"][0]),
+        ("torchfits.read_num_hdus", _BINDING["hdus"][0]),
+        ("torchfits.table.read (all cols)", _BINDING["rows"][0]),
     ):
         ratio = _ratio(rows, public, raw)
         if ratio:
@@ -282,7 +320,12 @@ def main(argv: list[str] | None = None) -> int:
     _print(rows)
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
-        args.json.write_text(json.dumps({"image": str(image), "table": str(table), "rows": rows}, indent=2) + "\n")
+        args.json.write_text(
+            json.dumps(
+                {"image": str(image), "table": str(table), "rows": rows}, indent=2
+            )
+            + "\n"
+        )
         print(f"\nwrote {args.json}")
     return 0
 

@@ -26,6 +26,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
 import statistics
 import struct
@@ -55,6 +56,15 @@ _ARROW_RAW_BUDGET_MS = 1000.0
 # Bare ``import torchfits._core`` plus one query: a dlopen of
 # libtorchfits_core with no torch anywhere in the process.
 _CORE_BUDGET_MS = 80.0
+
+
+def _is_1x() -> bool:
+    """Whether the subject has 1.x's two C++ modules; 2.0 has ``_native``."""
+    try:
+        version = importlib.metadata.version("torchfits")
+    except importlib.metadata.PackageNotFoundError:
+        return True
+    return version.startswith("1.")
 
 
 @dataclass(frozen=True)
@@ -150,6 +160,8 @@ def write_minimal_table(path: Path) -> None:
 def build_entries(image: Path, table: Path) -> list[Entry]:
     img = repr(str(image))
     tab = repr(str(table))
+    is_1x = _is_1x()
+    core = "_core" if is_1x else "_native"
     return [
         # --- the boundary: metadata must not load torch -----------------------
         Entry("import torchfits", "import torchfits", False, 250.0),
@@ -204,26 +216,26 @@ def build_entries(image: Path, table: Path) -> list[Entry]:
         # machinery, just the library and one query. This is the floor the
         # metadata entries above are measured against.
         Entry(
-            "_core.read_colnames",
-            f"import torchfits._core as c; c.read_colnames({tab}, 1)",
+            f"{core}.read_colnames",
+            f"import torchfits.{core} as c; c.read_colnames({tab}, 1)",
             False,
             _CORE_BUDGET_MS,
         ),
         Entry(
-            "_core.read_header_dict",
-            f"import torchfits._core as c; c.read_header_dict({tab}, 1)",
+            f"{core}.read_header_dict",
+            f"import torchfits.{core} as c; c.read_header_dict({tab}, 1)",
             False,
             _CORE_BUDGET_MS,
         ),
         Entry(
-            # Known gap: the Arrow destination never creates THPVariables, but
-            # the raw reader lives in torchfits._C, whose import preloads torch.
-            # Tracked under "Next" in docs/roadmap.md.
+            # Known gap of 1.x: the Arrow destination never creates
+            # THPVariables, but the raw reader lives in torchfits._C, whose
+            # import preloads torch. 2.0's reader needs no torch.
             "table.read (Arrow)",
             f"import torchfits.table; torchfits.table.read({tab}, 1)",
             False,
-            _ARROW_RAW_BUDGET_MS,
-            require_torch_free=False,
+            _ARROW_RAW_BUDGET_MS if is_1x else _ARROW_BUDGET_MS,
+            require_torch_free=not is_1x,
         ),
         Entry(
             "table.schema",

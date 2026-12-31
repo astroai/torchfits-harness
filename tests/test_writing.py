@@ -1,5 +1,3 @@
-import os
-
 import numpy as np
 from pathlib import Path
 
@@ -8,6 +6,7 @@ import torch
 from astropy.io import fits
 
 import torchfits
+from torchfits_1x import module_1x
 
 
 def test_writing(tmp_path):
@@ -68,6 +67,7 @@ def test_header_card_write_failure_is_not_silent(monkeypatch, tmp_path):
     ``_write_header_cards_if_supported`` helper before torchfits 1.4.0 moved
     it.)
     """
+    cpp = module_1x("torchfits._C")
     path = tmp_path / "header_failure.fits"
     torchfits.write(str(path), torch.zeros((2, 2)), overwrite=True)
     before = path.read_bytes()
@@ -75,7 +75,7 @@ def test_header_card_write_failure_is_not_silent(monkeypatch, tmp_path):
     def fail(*_args, **_kwargs):
         raise RuntimeError("header write failed")
 
-    monkeypatch.setattr(torchfits._C, "write_hdu_header_cards", fail)
+    monkeypatch.setattr(cpp, "write_hdu_header_cards", fail)
     with pytest.raises(RuntimeError, match="header write failed"):
         torchfits.write(
             str(path),
@@ -92,7 +92,7 @@ def test_native_hdu_tensor_failure_is_not_replaced_by_empty_image(tmp_path):
         def to_tensor(self):
             raise RuntimeError("cannot materialize image")
 
-    import torchfits._cpp as cpp
+    cpp = module_1x("torchfits._cpp")
 
     with pytest.raises(RuntimeError, match="cannot materialize image"):
         cpp.write_fits_file(str(tmp_path / "broken.fits"), [BrokenHDU()], True)
@@ -106,7 +106,9 @@ def test_failed_overwrite_preserves_existing_file(tmp_path):
 
     # Invalid input is a ValueError since torchfits' "io: Let write() raise
     # the documented ValueError for invalid input".
-    with pytest.raises(ValueError, match="Unsupported object/structure"):
+    with pytest.raises(
+        ValueError, match="Unsupported object/structure|cannot write column 'bad'"
+    ):
         torchfits.write(
             str(path),
             {"bad": [{"nested": "object"}]},
@@ -218,9 +220,18 @@ def test_table_write_vla_readonly_items_roundtrip(tmp_path):
         assert [v.tolist() for v in vla] == [[0, 1], [2, 3]]
 
 
-def test_table_write_vla_all_none_roundtrip(tmp_path):
-    path = str(tmp_path / "vla_none.fits")
+def test_table_write_all_none_column(tmp_path):
+    """A column of nulls only has no type of its own. Since torchfits 1.4.1
+    it is blank one-character text (``1A``) without a format, and the nulls
+    of the format a ``schema=`` entry gives: empty cells under ``PE``."""
+    path = str(tmp_path / "none.fits")
     torchfits.write(path, {"VLA": [None, None]}, overwrite=True)
+    assert torchfits.read_header(path, 1)["TFORM1"].strip() == "1A"
+    assert torchfits.table.read(path, hdu=1)["VLA"].to_pylist() == ["", ""]
+    path = str(tmp_path / "vla_none.fits")
+    torchfits.table.write(
+        path, {"VLA": [None, None]}, schema={"VLA": {"format": "PE"}}, overwrite=True
+    )
     with torchfits.open(path) as hdul:
         vla = hdul[1].get_vla_column("VLA")
         assert len(vla) == 2
@@ -235,40 +246,53 @@ def test_table_write_vla_all_empty_typed_roundtrip(tmp_path):
         assert all(v.tolist() == [] for v in vla)
 
 
-def test_table_write_vla_mixed_dtype_rejected(tmp_path):
+def _vla_cells(path):
+    with torchfits.open(path) as hdul:
+        return [np.asarray(v).tolist() for v in hdul[1].get_vla_column("VLA")]
+
+
+def test_table_write_vla_mixed_dtypes_take_their_promotion(tmp_path):
+    """Variable-length cells of different dtypes take NumPy's promotion of
+    them, integer cells kept exact (torchfits 1.4.1; 1.4.0 refused them)."""
     path = str(tmp_path / "vla_mixed.fits")
     table = {
         "VLA": [np.array([1, 2], dtype=np.int32), np.array([3, 4, 5], dtype=np.int64)]
     }
-    with pytest.raises(ValueError, match="Dictionary table writes"):
-        torchfits.write(path, table, overwrite=True)
-    assert not os.path.exists(path)
+    torchfits.write(path, table, overwrite=True)
+    assert torchfits.read_header(path, 1)["TFORM1"].startswith("1PK")
+    assert _vla_cells(path) == [[1, 2], [3, 4, 5]]
 
 
-def test_table_write_vla_bool_uint8_mix_rejected(tmp_path):
+def test_table_write_vla_bool_uint8_mix_takes_their_promotion(tmp_path):
+    """Boolean and uint8 cells promote to uint8 (torchfits 1.4.1; 1.4.0
+    refused them)."""
     path = str(tmp_path / "vla_bool_u8.fits")
     table = {"VLA": [np.array([True, False]), np.array([200, 7, 9], dtype=np.uint8)]}
-    with pytest.raises(ValueError, match="Dictionary table writes"):
-        torchfits.write(path, table, overwrite=True)
+    torchfits.write(path, table, overwrite=True)
+    assert torchfits.read_header(path, 1)["TFORM1"].startswith("1PB")
+    assert _vla_cells(path) == [[1, 0], [200, 7, 9]]
 
 
 def test_table_write_vla_string_items_rejected(tmp_path):
     path = str(tmp_path / "vla_str.fits")
     table = {"VLA": [np.array([1, 2], dtype=np.int32), "oops"]}
-    with pytest.raises(ValueError, match="Dictionary table writes"):
+    with pytest.raises(
+        ValueError, match="Dictionary table writes|cannot write column 'VLA'"
+    ):
         torchfits.write(path, table, overwrite=True)
 
 
 def test_table_write_vla_2d_items_rejected(tmp_path):
     path = str(tmp_path / "vla_2d.fits")
     table = {"VLA": [np.zeros((2, 3), dtype=np.int32), np.ones((4, 5), dtype=np.int32)]}
-    with pytest.raises(ValueError, match="Dictionary table writes"):
+    with pytest.raises(ValueError, match="a variable-length cell is 1-D"):
         torchfits.write(path, table, overwrite=True)
 
 
-def test_hdulist_write_vla_mixed_dtype_rejected(tmp_path):
-    """The ungated HDUList table path is protected by the C++ writer's
-    per-row dtype check (defense in depth behind the dict-write gate)."""
+def test_hdulist_write_vla_mixed_dtypes_take_their_promotion(tmp_path):
+    """An HDUList writes variable-length cells of different dtypes as the
+    other table writers do (torchfits 1.4.1; 1.4.0's C++ writer refused
+    them: "single dtype")."""
     path = str(tmp_path / "vla_mixed_hdulist.fits")
     table_hdu = torchfits.TableHDU(
         {
@@ -278,9 +302,9 @@ def test_hdulist_write_vla_mixed_dtype_rejected(tmp_path):
             ]
         }
     )
-    with pytest.raises(RuntimeError, match="single dtype"):
-        torchfits.write(path, torchfits.HDUList([table_hdu]), overwrite=True)
-    assert not os.path.exists(path)
+    torchfits.write(path, torchfits.HDUList([table_hdu]), overwrite=True)
+    assert torchfits.read_header(path, 1)["TFORM1"].startswith("1PK")
+    assert _vla_cells(path) == [[1, 2], [3, 4]]
 
 
 def test_table_write_object_string_bytes_decoded(tmp_path):

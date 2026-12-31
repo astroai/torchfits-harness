@@ -11,6 +11,10 @@ import pytest
 import torch
 
 import torchfits
+from torchfits_1x import IS_1X, module_1x, only_1x
+
+# 2.0 keeps a result from its second read on, and 1.x from its first.
+_READS_THAT_MISS = 1 if IS_1X else 2
 
 
 class TestCaching:
@@ -27,6 +31,13 @@ class TestCaching:
             hdu.writeto(f.name, overwrite=True)
             return f.name, data
 
+    def create_cached_fits(self, shape=(100, 100)):
+        """A tile-compressed image: what the read cache of every version keeps
+        when it is read with its header. 2.0 keeps no pixels of a plain one."""
+        path, data = self.create_test_fits(shape, np.int16)
+        torchfits.write(path, torch.from_numpy(data), overwrite=True, compress=True)
+        return path, data
+
     def test_cache_performance_tracking(self):
         """Test cache hit/miss tracking.
 
@@ -39,38 +50,37 @@ class TestCaching:
         ``return_header=True`` is what routes the read through the fallback
         path, the only one that populates ``file_cache``; a bare
         ``read(filepath)`` of an image never caches and would read as two
-        misses here.
+        misses here. 2.0 stores a result when it is read a second time.
         """
-        filepath, _ = self.create_test_fits()
+        filepath, _ = self.create_cached_fits()
+
+        def read():
+            return torchfits.read(filepath, hdu=1, return_header=True, cache_capacity=8)
 
         try:
             # Clear cache first
             torchfits.clear_file_cache()
 
-            # First read should be a cache miss
-            torchfits.read(filepath, return_header=True, cache_capacity=8)
+            # The first reads should be cache misses
+            for _ in range(_READS_THAT_MISS):
+                read()
             stats1 = torchfits.get_cache_performance()
-            assert stats1["total_requests"] == 1, stats1
+            assert stats1["total_requests"] == _READS_THAT_MISS, stats1
             assert stats1["hits"] == 0, stats1
-            assert stats1["misses"] == 1, stats1
+            assert stats1["misses"] == _READS_THAT_MISS, stats1
             assert stats1["cache_size"] == 1, "the read stored nothing to serve later"
 
-            # Second read should be a cache hit
-            torchfits.read(filepath, return_header=True, cache_capacity=8)
+            # The next read should be a cache hit
+            read()
             stats2 = torchfits.get_cache_performance()
-            assert stats2["total_requests"] == 2, stats2
-            assert stats2["hits"] == 1, (
-                f"second read was not served from cache: {stats2}"
-            )
-            assert stats2["misses"] == 1, "a hit must not also count as a miss"
+            assert stats2["total_requests"] == _READS_THAT_MISS + 1, stats2
+            assert stats2["hits"] == 1, f"no read was served from cache: {stats2}"
+            assert stats2["misses"] == _READS_THAT_MISS, "a hit counted as a miss too"
             # A served-from-cache read must return the same bytes as a cold one.
             torchfits.clear_file_cache()
-            cold_data, _cold_header = torchfits.read(
-                filepath, return_header=True, cache_capacity=8
-            )
-            warm_data, _warm_header = torchfits.read(
-                filepath, return_header=True, cache_capacity=8
-            )
+            cold_data, _cold_header = read()
+            for _ in range(_READS_THAT_MISS):
+                warm_data, _warm_header = read()
             assert torch.equal(warm_data, cold_data)
 
         finally:
@@ -157,19 +167,19 @@ class TestCaching:
         try:
             # Create multiple test files
             for i in range(5):
-                filepath, _ = self.create_test_fits((50 + i * 10, 50 + i * 10))
+                filepath, _ = self.create_cached_fits((50 + i * 10, 50 + i * 10))
                 files.append(filepath)
 
             # Clear cache
             torchfits.clear_file_cache()
 
-            # Read all files
-            for filepath in files:
-                torchfits.read(filepath, return_header=True, cache_capacity=16)
-
-            # Read them again (should hit cache)
-            for filepath in files:
-                torchfits.read(filepath, return_header=True, cache_capacity=16)
+            # Read all files until they are kept, and once more, which should
+            # hit the cache.
+            for _ in range(_READS_THAT_MISS + 1):
+                for filepath in files:
+                    torchfits.read(
+                        filepath, hdu=1, return_header=True, cache_capacity=16
+                    )
 
             # Check cache performance
             stats = torchfits.get_cache_performance()
@@ -190,11 +200,7 @@ class TestCaching:
 
     def test_cached_multibyte_read_matches_nocache_reference(self):
         """Regression: cached mmap raw path must match the no-cache path exactly."""
-        cpp = pytest.importorskip("torchfits._cpp")
-        if not hasattr(cpp, "read_full_cached") or not hasattr(
-            cpp, "read_full_nocache"
-        ):
-            pytest.skip("cached/nocache read methods unavailable in this build")
+        cpp = module_1x("torchfits._cpp")
 
         with tempfile.NamedTemporaryFile(suffix=".fits", delete=False) as f:
             from astropy.io import fits
@@ -216,7 +222,7 @@ class TestCaching:
     @staticmethod
     def _record_native_mmap(monkeypatch):
         """Stub the native full-image readers; return the use_mmap they get."""
-        import torchfits._C as cpp
+        cpp = module_1x("torchfits._C")
 
         observed = []
 
@@ -433,6 +439,30 @@ if __name__ == "__main__":
 # under test *is* which store each flag clears.
 
 
+@pytest.mark.parametrize("flag", ["data", "stats"])
+def test_clear_file_cache_keeps_what_a_flag_names(tmp_path, flag):
+    """``data=False`` keeps the results, and ``stats=False`` the counters."""
+    path = str(tmp_path / "kept.fits")
+    pixels = torch.arange(64, dtype=torch.int16).reshape(8, 8)
+    torchfits.write(path, pixels, compress=True)
+    torchfits.clear_file_cache()
+
+    def read():
+        torchfits.read(path, hdu=1, return_header=True, cache_capacity=8)
+        return torchfits.get_cache_performance()
+
+    for _ in range(_READS_THAT_MISS + 1):
+        stats = read()
+    assert stats["hits"] == 1, stats
+
+    torchfits.clear_file_cache(cpp=False, **{flag: False})
+    stats = read()
+    # With the results kept, the counters begin again and the read is a hit.
+    # With the counters kept, the read is one more miss.
+    assert stats["hits"] == 1, stats
+    assert stats["misses"] == (0 if flag == "data" else _READS_THAT_MISS + 1), stats
+
+
 def _fill_all_caches() -> None:
     from torchfits._io_engine import caches
 
@@ -453,6 +483,7 @@ _ALL_CACHES = (
 )
 
 
+@only_1x
 @pytest.mark.parametrize(
     ("flags", "preserved"),
     [
@@ -479,6 +510,7 @@ def test_clear_file_cache_preserves_only_the_named_caches(flags, preserved):
     assert caches.cache_stats["hits"] == 0, f"{flags}: stats must reset"
 
 
+@only_1x
 def test_clear_file_cache_stats_false_keeps_counters():
     """``stats=False`` is the one flag that preserves rather than clears."""
     from torchfits._io_engine import caches
@@ -492,6 +524,7 @@ def test_clear_file_cache_stats_false_keeps_counters():
         assert len(getattr(caches, name)) == 0, f"{name} must still be cleared"
 
 
+@only_1x
 def test_clear_file_cache_cpp_flag_is_honoured():
     """``cpp=False`` must not touch the native cache, ``cpp=True`` must."""
     from unittest import mock

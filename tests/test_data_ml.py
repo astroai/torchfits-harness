@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import torch
+from torchfits_1x import IS_1X
 
 fits = pytest.importorskip("astropy.io.fits")
 
@@ -782,16 +783,12 @@ class TestSpectrumIterableLabelIntegrity:
         from torchfits.data import FitsSpectrumDataset
 
         fixture = tmp_path / "spec.fits"
-        header = fits.PrimaryHDU().header
-        header["CLASS"] = 3
-        fits.HDUList(
-            [
-                fits.PrimaryHDU(header=header),
-                fits.ImageHDU(
-                    np.arange(8, dtype=np.float32)[None, :].repeat(2, 0), name="FLUX"
-                ),
-            ]
-        ).writeto(str(fixture), overwrite=True)
+        # label_key is read from the selected HDU (hdu="FLUX"), not the primary.
+        flux = fits.ImageHDU(
+            np.arange(8, dtype=np.float32)[None, :].repeat(2, 0), name="FLUX"
+        )
+        flux.header["CLASS"] = 3
+        fits.HDUList([fits.PrimaryHDU(), flux]).writeto(str(fixture), overwrite=True)
         server = fits_http({"/spec.fits": fixture.read_bytes()})
         url = server.url("spec.fits")
 
@@ -821,7 +818,7 @@ class TestTableColumnSpectrumContract:
     def two_table_spectra(self, tmp_path):
         path = tmp_path / "tables.fits"
         hdus = [fits.PrimaryHDU()]
-        for _ in range(2):
+        for name in ("T1", "T2"):
             hdus.append(
                 fits.BinTableHDU.from_columns(
                     [
@@ -830,7 +827,8 @@ class TestTableColumnSpectrumContract:
                             format="E",
                             array=np.arange(6, dtype=np.float32),
                         )
-                    ]
+                    ],
+                    name=name,
                 )
             )
         fits.HDUList(hdus).writeto(str(path), overwrite=True)
@@ -842,11 +840,20 @@ class TestTableColumnSpectrumContract:
         with pytest.raises(ValueError, match="single arm"):
             FitsSpectrumDataset([str(two_table_spectra)], hdu=[1, 2], column="FLUX")
 
-    def test_named_hdu_table_spectra_rejected_at_construction(self, two_table_spectra):
+    def test_named_hdu_table_spectra(self, two_table_spectra):
+        """1.x refuses the name at construction, and 2.0 reads that HDU."""
         from torchfits.data import FitsSpectrumDataset
 
-        with pytest.raises(ValueError, match="integer hdu"):
-            FitsSpectrumDataset([str(two_table_spectra)], hdu="T1", column="FLUX")
+        def dataset():
+            return FitsSpectrumDataset(
+                [str(two_table_spectra)], hdu="T1", column="FLUX"
+            )
+
+        if IS_1X:
+            with pytest.raises(ValueError, match="integer hdu"):
+                dataset()
+        else:
+            assert dataset()[0]["flux"].tolist() == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
 
     def test_iterable_rejects_multi_hdu_table_spectra(self, two_table_spectra):
         from torchfits.data import FitsSpectrumIterableDataset
@@ -1149,21 +1156,9 @@ class TestEpochVaryingShuffle:
             shuffle_files=True,
             seed=3,
         )
-        seen: list[list[tuple[int, int, int, int]]] = []
-        real = FitsStagedCutoutIterableDataset._default_cutout_coords
-
-        def spy(self, height, width, ch, cw, rng):
-            out = real(self, height, width, ch, cw, rng)
-            seen[-1].append(out)
-            return out
-
-        FitsStagedCutoutIterableDataset._default_cutout_coords = spy
-        try:
-            for _ in range(2):
-                seen.append([])
-                list(ds)
-        finally:
-            FitsStagedCutoutIterableDataset._default_cutout_coords = real
+        # Every pixel of the mosaic holds its own position, so the first one of a
+        # cutout says where the cutout is.
+        seen = [[int(cutout.flatten()[0]) for cutout in ds] for _ in range(2)]
         assert seen[0] != seen[1], "epoch 2 cut the byte-identical patches"
         assert len(seen[0]) == len(seen[1]) == 6
 

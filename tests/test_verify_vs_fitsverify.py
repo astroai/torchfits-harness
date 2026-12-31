@@ -31,9 +31,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _torchfits_verify(path: Path) -> subprocess.CompletedProcess[str]:
+def _torchfits_verify(path: Path, *options: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, "-m", "torchfits.cli", "verify", str(path)],
+        [sys.executable, "-m", "torchfits.cli", "verify", *options, str(path)],
         capture_output=True,
         text=True,
         check=False,
@@ -66,8 +66,9 @@ def _write_bad_checksum(path: Path) -> None:
 
 
 def _write_truncated(path: Path) -> None:
+    """Without the second half of the 64 bytes of pixels."""
     _write_clean(path, checksum=True)
-    path.write_bytes(path.read_bytes()[:3000])
+    path.write_bytes(path.read_bytes()[:2912])
 
 
 @pytest.mark.parametrize(
@@ -94,6 +95,18 @@ def test_verify_verdict_matches_fitsverify(tmp_path, name, writer, expected_pass
         f"fitsverify exit {theirs.returncode} for {name}\n"
         f"stdout:\n{theirs.stdout}\nstderr:\n{theirs.stderr}"
     )
+
+
+def test_verify_strict_reports_a_file_cut_inside_its_fill(tmp_path):
+    """All pixels are there, and only zeros of the last 2880 bytes are missing.
+
+    The sums still fit then, so without ``--strict`` 2.0 finds nothing wrong.
+    """
+    path = tmp_path / "fill.fits"
+    _write_clean(path, checksum=True)
+    path.write_bytes(path.read_bytes()[:3000])
+    assert _fitsverify(path).returncode != 0
+    assert _torchfits_verify(path, "--strict").returncode != 0
 
 
 def test_verify_is_self_contained(tmp_path):
