@@ -72,6 +72,10 @@ coverage-python = "pytest tests -q --cov=torchfits --cov-report=term:skip-covere
 coverage-cpp = "bash scripts/cpp_coverage.sh"
 # Real archive files: same three readers, same file, one interleaved timer.
 bench-corpus = "python -m benchmarks.bench_corpus"
+# Any FITS files: every pixel and cell by the bytes, with parts, copies and changes.
+# `sweep-fetch` has the addresses of some 1,700 real ones; see benchmarks/sweep.
+sweep = "python -m benchmarks.sweep"
+sweep-fetch = "python -m benchmarks.sweep.fetch"
 # Per-call Python overhead over the nanobind bindings.
 api-overhead = "python scripts/api_overhead.py"
 # Local suites use this env. The subject is an installed torchfits wheel, not a

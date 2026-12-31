@@ -156,6 +156,21 @@ def _download(
     _promote(part, dest, sha256)
 
 
+def download(
+    url: str, dest: Path, *, expected: int | None = None, sha256: str | None = None
+) -> None:
+    """``_download``, tried again after a failure that may pass."""
+    for pause in (*RETRY_PAUSES, None):
+        try:
+            _download(url, dest, expected=expected, sha256=sha256)
+            return
+        except Exception as exc:
+            if pause is None or not _transient(exc):
+                raise
+            sys.stderr.write(f"\n  {type(exc).__name__}: {exc}; retrying in {pause:.0f} s\n")
+            _sleep(pause)
+
+
 def _check_hash(source: dict[str, Any], path: Path) -> str | None:
     expected = source.get("sha256")
     if not expected:
@@ -203,15 +218,7 @@ def _fetch(source: dict[str, Any], *, verify_only: bool) -> tuple[bool, str]:
     sys.stderr.write(f"  GET {source['url']}\n")
     if dest.is_file():
         dest.unlink()  # failed its hash above; never leave it looking fetched
-    for pause in (*RETRY_PAUSES, None):
-        try:
-            _download(source["url"], dest, expected=expected, sha256=source.get("sha256"))
-            break
-        except Exception as exc:
-            if pause is None or not _transient(exc):
-                raise
-            sys.stderr.write(f"\n  {type(exc).__name__}: {exc}; retrying in {pause:.0f} s\n")
-            _sleep(pause)
+    download(source["url"], dest, expected=expected, sha256=source.get("sha256"))
     return True, f"downloaded ({_human(dest.stat().st_size)})"
 
 
