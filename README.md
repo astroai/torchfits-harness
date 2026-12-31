@@ -25,6 +25,7 @@ pixi run test-all      # every test under tests/ (~4 min)
 pixi run bench-cpp     # bounded C++ backend comparison
 pixi run corpus-fetch  # CI tier: real archive files + synthetic layouts, gitignored
 pixi run corpus-test   # bit-exact parity against CFITSIO direct, fitsio, astropy
+pixi run sweep-fetch --most 1 && pixi run sweep -j 4 --deep  # any FITS files: list everything odd
 pixi run bench-gate --candidate dist/torchfits-*.whl  # PR gate vs the latest release
 pixi run bench-remote  # remote lane: local HTTP + MinIO servers, cold/warm caches
 ```
@@ -49,6 +50,7 @@ behaviour.
 |---|---|
 | [Benchmarks](docs/benchmarks.md) | Methodology and published results |
 | [Parity](docs/parity.md) | Bit-exact corpus reads, fitsverify on written files, upstream replays |
+| [Sweep](docs/sweep.md) | 2,342 real files that no test knows: what 1.4.2 and 2.0 do with them |
 | [Cookbook](docs/cookbook.md) | Lines of code and time per common task, per library (`pixi run cookbook`) |
 | [Tour](docs/tour.md) | A tested walkthrough of the CLI and API on a real archive file |
 | [Coverage](docs/coverage.md) | Public-surface, Python and C/C++ coverage lanes |

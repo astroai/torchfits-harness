@@ -45,6 +45,8 @@ coverage but are not archive data. IRAF `.imh` is not FITS and DES, Euclid and
 Rubin previews need archive accounts or multi-GB downloads; they are listed
 as gaps, not covered.
 
+[The sweep](sweep.md) looks at 2,342 other real files, and lists what is odd.
+
 ## Files torchfits writes pass fitsverify
 
 `tests/test_written_files_pass_fitsverify.py` (in `pixi run test`) writes one

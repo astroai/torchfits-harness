@@ -37,6 +37,7 @@ Pixi sets `PYTHONNOUSERSITE=1`. Do not install into `~/.local`.
 |---|---|
 | During edits | `pixi run test` (collects all of `tests/`, runs a fast subset) |
 | Before committing test changes, after a new subject | `pixi run test-all` (every test, ~4 min) |
+| A new subject, against real files | `pixi run sweep-fetch --most 1`, `pixi run sweep -j 4 --deep` ([docs/sweep.md](docs/sweep.md)) |
 | Bounded comparison | `pixi run bench-cpp` |
 | Candidate vs baseline build | `pixi run bench-gate --candidate <wheel>` |
 | Larger suites | `pixi run bench-fits`, `pixi run bench-all` |
