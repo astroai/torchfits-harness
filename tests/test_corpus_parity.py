@@ -159,7 +159,8 @@ def test_header_cards_match_astropy(source: dict[str, Any]) -> None:
     with fits.open(path, disable_image_compression=True, memmap=True) as hdul:
         for index in _sample_indices(hdul, Path(path)):
             hdu = hdul[index]
-            got = _header_cards(torchfits.read_header(str(path), index))
+            stored = torchfits.read_header(str(path), index, decompress=False)
+            got = _header_cards(stored)
             expected = _header_cards(hdu.header)
             assert [key for key, _ in got] == [key for key, _ in expected], index
             for (key, a), (_, b) in zip(got, expected, strict=True):
