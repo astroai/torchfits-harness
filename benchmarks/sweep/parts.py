@@ -75,12 +75,13 @@ def check_comments(sweep: Sweep, path: Path, index: int, header: Any) -> None:
             sweep.say(
                 "header", index, f"{len(have)} of {len(want)} {key} cards; {at}: {pair}"
             )
+    counts = Counter(card.rawkeyword for card in header.cards)
     for card in header.cards:
-        key = card.keyword
-        if key in ("COMMENT", "HISTORY", "", "EXTEND") or header.count(key) > 1:
+        key = card.rawkeyword
+        if key in ("COMMENT", "HISTORY", "", "EXTEND") or counts[key] > 1:
             continue
         with contextlib.suppress(Exception):
-            want = card.comment.strip()
+            want = card.comment.strip().replace("\0", " ")
             if "CONTINUE" in str(card._image)[8:]:
                 continue
             have = [text.strip() for text in got.comments(key)]
@@ -343,8 +344,34 @@ def check_rows(
     batches = list(table.scan(str(path), hdu=index, batch_size=count // 3 + 1, **how))
     if batches and (words := unlike(pa.Table.from_batches(batches), whole)):
         sweep.say("batches", index, words)
+    check_shapes(sweep, path, index, columns, whole)
     check_condition(sweep, path, index, columns, whole, how)
     check_tensors(sweep, path, index, columns, whole)
+
+
+def check_shapes(
+    sweep: Sweep, path: Path, index: int, columns: list[Column], whole: Any
+) -> None:
+    """Cells with more than one axis, shaped by their TDIM."""
+    import torchfits.table as table
+
+    for column in columns:
+        if not column.shape or column.code in "PQX":
+            continue
+        how = {"hdu": index, "columns": [column.name]}
+        got = table.read_torch(str(path), shape_cells=True, **how)[column.name].numpy()
+        want = table.read_torch(str(path), **how)[column.name].numpy()
+        shape = (len(want), *column.shape)
+        if got.shape != shape or difference(got, want.reshape(shape)):
+            sweep.say("shaped cells", index, f"{column.name}: {got.shape}, not {shape}")
+        if column.code != "A":
+            continue
+        cells = table.read(str(path), shape_cells=True, encoding="latin-1", **how)
+        for row, cell in enumerate(cells[column.name].to_pylist()):
+            wanted = column.texts(want[row].tobytes())
+            if np.ravel(np.array(cell, dtype=object)).tolist() != wanted:
+                sweep.say("shaped cells", index, f"{column.name}, row {row}: {cell}")
+                break
 
 
 def check_condition(

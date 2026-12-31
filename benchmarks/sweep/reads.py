@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import math
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -148,7 +149,10 @@ def check_arrow(
     if column.code == "A":
         have = got.to_pylist()
         for row in range(count):
-            text = bytes(cells[row]).split(b"\0")[0].rstrip(b" ").decode("latin-1")
+            # torchfits joins an array of texts, each filled up to its width.
+            width = column.shape[-1] if column.shape else 0
+            texts = column.texts(bytes(cells[row]))
+            text = "".join(text.ljust(width) for text in texts).rstrip(" ")
             if (have[row] or "").rstrip(" ") != text:
                 sweep.say(
                     "column of read",
@@ -220,9 +224,12 @@ def check_heap(
             is_same = (have or "").rstrip(" ") == text
             words = "" if is_same else f"{have!r}, not {text!r}"
         elif column.element == "L":
-            words = (
-                "" if [v is True for v in have] == [b == 84 for b in raw] else "truth"
-            )
+            pairs = [(v, b) for v, b in zip(have, raw) if b in (84, 70)]
+            is_same = all((v is True) == (b == 84) for v, b in pairs)
+            words = "" if is_same and len(have) == len(raw) else "truth"
+            if not words and len(pairs) < len(raw):
+                sweep.say("odd file", index, f"{about}truth values are not T or F")
+                return
         else:
             want, missing = column.values(
                 np.frombuffer(raw, TYPES[column.element]), column.element
@@ -319,7 +326,8 @@ def check_header(
         want = []
         for card in header.cards:
             try:
-                want.append((card.keyword, card.value))
+                # astropy makes a keyword DP1.EXTVER of DP1 = 'EXTVER: 2'.
+                want.append((card.rawkeyword, card.rawvalue))
             except (VerifyError, ValueError):
                 sweep.say("odd file", index, f"card {card._image!r}")
                 want.append((card.keyword, ...))
@@ -333,10 +341,11 @@ def check_header(
                     "header", index, f"lacks {missing[:8]}, and also has {extra[:8]}"
                 )
         known = dict(have)
+        counts = Counter(k for k, _ in want)
         wrong = []
         judge: Any = None
         for keyword, value in want:
-            if keyword not in known or value is ... or header.count(keyword) > 1:
+            if keyword not in known or value is ... or counts[keyword] > 1:
                 continue
             other = known[keyword]
             if isinstance(value, Undefined):
@@ -372,7 +381,7 @@ def look_at_hdu(sweep: Sweep, path: Path, plain: Path, index: int, hdu: Any) -> 
     if header.get("ZIMAGE") is True or header.get("ZTABLE") is True:
         kind = "image" if header.get("ZIMAGE") is True else "table"
         if kind == "image":
-            check_packed_image(sweep, path, plain, index)
+            check_packed_image(sweep, path, plain, index, header)
         return kind
     check_header(sweep, path, plain, index, header)
     if isinstance(hdu, fits.GroupsHDU):
@@ -408,7 +417,9 @@ def look_at_hdu(sweep: Sweep, path: Path, plain: Path, index: int, hdu: Any) -> 
     return "image"
 
 
-def check_packed_image(sweep: Sweep, path: Path, plain: Path, index: int) -> None:
+def check_packed_image(
+    sweep: Sweep, path: Path, plain: Path, index: int, header: Any
+) -> None:
     import fitsio
     import torchfits
 
@@ -416,5 +427,10 @@ def check_packed_image(sweep: Sweep, path: Path, plain: Path, index: int) -> Non
         got = torchfits.read_tensor(str(path), index).numpy()
         with fitsio.FITS(str(plain)) as file:
             want = file[index].read()
+        # fitsio scales blank pixels like all others, where they have to be NaN.
+        blank = header.get("ZBLANK", header.get("BLANK"))
+        if blank is not None and header["ZBITPIX"] > 0 and want.dtype.kind == "f":
+            blank = blank * header.get("BSCALE", 1.0) + header.get("BZERO", 0.0)
+            want[want == blank] = np.nan
         if words := difference(got, want):
             sweep.say("image", index, f"compressed, to {got.dtype}: {words}")

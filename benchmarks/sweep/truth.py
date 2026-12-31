@@ -105,10 +105,23 @@ class Column:
             self.width = self.repeat
         else:
             self.width = self.repeat * np.dtype(TYPES[self.code]).itemsize
+        self.shape = self.shape_of(str(header.get(f"TDIM{index}", "")))
         self.scale = number(header.get(f"TSCAL{index}"), 1)
         self.zero = number(header.get(f"TZERO{index}"), 0)
         null = header.get(f"TNULL{index}")
         self.null = null if type(null) is int else None
+
+    def shape_of(self, dim: str) -> tuple[int, ...]:
+        """The axes of a cell, slowest first, if it has more than one."""
+        axes = re.fullmatch(r"\((\d+(?:,\d+)+)\)", re.sub(r"\s", "", dim))
+        found = tuple(int(axis) for axis in axes[1].split(",")[::-1]) if axes else ()
+        return found if int(np.prod(found)) == self.repeat else ()
+
+    def texts(self, cell: bytes) -> list[str]:
+        """The texts of a cell. Each ends at a zero byte, and blanks at its end do not count."""
+        width = self.shape[-1] if self.shape else max(1, len(cell))
+        parts = [cell[i : i + width] for i in range(0, len(cell), width)]
+        return [p.split(b"\0")[0].rstrip(b" ").decode("latin-1") for p in parts]
 
     def values(self, raw: np.ndarray, code: str = "") -> tuple[np.ndarray, Any]:
         """The numbers that stored ones mean, and which of them are missing."""

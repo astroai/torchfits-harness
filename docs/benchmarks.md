@@ -609,6 +609,7 @@ pixi run python benchmarks/bench_import_boundary.py --strict  # boundary + timin
 | Astropy parity | `pixi run pytest tests/test_astropy_upstream_smoke.py -q` | Common Astropy HDU, header, image, compressed-image, table, and scaled-data workflows |
 | Subject import | `pixi run test` | Every module under `tests/` collects against the installed wheel, the public-surface registry matches it, and the fitsio/astropy upstream smokes pass |
 | Whole harness | `pixi run test-all` | Every test under `tests/`; corpus cases skip until `pixi run corpus-fetch` |
+| Real files that no test knows | `pixi run sweep-fetch && pixi run sweep --deep` | Every pixel and cell against the bytes of the file, parts, changes, copies and new files ([sweep](sweep.md)) |
 | Bit-exact corpus parity | `pixi run corpus-fetch && pixi run corpus-test` | Every image and table column of the real and synthetic corpus bit-identical to CFITSIO direct, fitsio and astropy ([parity](parity.md#bit-exact-read-parity-on-the-corpus)) |
 | Written files | `pixi run test`, `pixi run verify-writes` | Every torchfits-written fixture passes fitsverify with zero errors and reads back in astropy, fitsio and CFITSIO direct; `verify --strict` gives fitsverify's verdict |
 

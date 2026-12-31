@@ -8,12 +8,14 @@ Examples::
 
 They go to ``benchmarks_data/sweep``, or to ``TORCHFITS_SWEEP_DIR``. The repository has only
 their addresses, sizes and hashes. A file that an archive has changed since fails, and is
-not kept. Each server gets one request at a time.
+not kept. ESO writes the time of the download into its files: they have ``-`` for a hash. Each server gets one request at a time.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import os
 import re
 import sys
@@ -72,14 +74,15 @@ def fetch(chosen: list[Entry], into: Path) -> list[str]:
                     entry.url,
                     into / entry.path,
                     expected=entry.bytes,
-                    sha256=entry.sha256,
+                    sha256=None if entry.sha256 == "-" else entry.sha256,
                 )
             except Exception as error:  # noqa: BLE001 - the others may still work
                 failed.append(f"{entry.path}: {type(error).__name__}: {error}")
             time.sleep(PAUSES.get(server, 0))
         return failed
 
-    with ThreadPoolExecutor(8) as pool:
+    # Eight progress bars at once are of no use.
+    with contextlib.redirect_stderr(io.StringIO()), ThreadPoolExecutor(8) as pool:
         return [line for lines in pool.map(from_one, servers) for line in lines]
 
 
@@ -87,7 +90,8 @@ def add(url: str, name: str, into: Path) -> Entry:
     """Fetch a file that is not in the list yet."""
     file = into / name
     if not file.is_file():
-        download(url, file)
+        with contextlib.redirect_stderr(io.StringIO()):
+            download(url, file)
     return Entry(name, file.stat().st_size, sha256_file(file), url)
 
 

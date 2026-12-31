@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import functools
+import itertools
+import json
 import math
+import statistics
 import time
+from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -12,6 +17,8 @@ READERS = ("torchfits", "astropy", "fitsio")
 #: What is timed: everything, all headers, 64 x 64 pixels of each image, and one column
 #: and 100 rows of each table.
 TASKS = ("all", "headers", "cutout", "column", "rows")
+#: Written by :mod:`.writes`.
+MORE = ("condition", "write image", "write packed", "write table")
 
 
 class Part(NamedTuple):
@@ -101,6 +108,7 @@ def by_astropy(path: str, parts: list[Part], task: str) -> None:
     import numpy as np
     from astropy.io import fits
 
+    packed = path.lower().endswith((".gz", ".bz2", ".z", ".ftz"))
     # As a person opens it: only what is used of a plain file is read.
     with fits.open(path, memmap=False if task == "all" else None) as file:
         for index, part in enumerate(parts):
@@ -112,7 +120,9 @@ def by_astropy(path: str, parts: list[Part], task: str) -> None:
                     hdu.data  # noqa: B018
                 elif task == "cutout" and (box := box_of(part)):
                     x1, y1, x2, y2 = box
-                    hdu.section[..., y1:y2, x1:x2]
+                    # In a packed file, a section unpacks it again and again.
+                    pixels = hdu.data if packed else hdu.section
+                    np.array(pixels[..., y1:y2, x1:x2])
             elif part.kind == "table":
                 if task == "all":
                     hdu.data  # noqa: B018
@@ -134,24 +144,59 @@ def tasks_for(parts: list[Part]) -> list[str]:
     return [task for task in TASKS if there[task]]
 
 
-def time_it(
-    path: Path, name: str, task: str, parts: list[Part], limit: float = 0.1
-) -> float:
-    """The milliseconds that a library takes: the shortest of a few runs."""
+def read_jobs(
+    path: Path, parts: list[Part]
+) -> dict[tuple[str, str], Callable[[], None]]:
+    """Something to time, by the task and the reader."""
+    readers = {"torchfits": by_torchfits, "astropy": by_astropy, "fitsio": by_fitsio}
+    return {
+        (task, name): functools.partial(readers[name], str(path), parts, task)
+        for name in READERS
+        for task in tasks_for(parts)
+    }
+
+
+def time_it(work: Callable[[], Any], limit: float = 0.05) -> float:
+    """The milliseconds that something takes: the shortest of a few runs."""
     import torchfits
 
-    reader: Callable[[str, list[Part], str], None] = {
-        "torchfits": by_torchfits,
-        "fitsio": by_fitsio,
-        "astropy": by_astropy,
-    }[name]
     best, begin = math.inf, time.perf_counter()
-    while True:
+    for count in itertools.count(1):
         # torchfits keeps files open, with what it has unpacked and knows of them. The
         # others open the file again each time, so it has to do so as well.
         torchfits.clear_file_cache()
         start = time.perf_counter()
-        reader(str(path), parts, task)
+        work()
         best = min(best, time.perf_counter() - start)
-        if time.perf_counter() - begin > limit:
-            return round(1e3 * best, 4)
+        spent = time.perf_counter() - begin
+        if spent > 1 or (spent > limit and count > 1):
+            break
+    return round(1e3 * best, 4)
+
+
+def summary(found: list[dict[str, Any]]) -> list[str]:
+    """For each task: torchfits beside the faster of astropy and fitsio, file by file."""
+    ratios: dict[str, list[tuple[float, str]]] = defaultdict(list)
+    for line in found:
+        if line["kind"] != "time":
+            continue
+        for task, times in json.loads(line["detail"]).items():
+            numbers = {
+                name: value
+                for name, value in times.items()
+                if isinstance(value, float | int)
+            }
+            ours = numbers.pop("torchfits", None)
+            if ours is not None and numbers:
+                ratios[task].append((ours / min(numbers.values()), line["file"]))
+    lines = []
+    for task in (*TASKS, *MORE):
+        if not (of := ratios.get(task)):
+            continue
+        only = sorted(ratio for ratio, _ in of)
+        worst, where = max(of)
+        lines.append(
+            f"{task:12s} {len(of):5d} files, median ratio {statistics.median(only):.2f},"
+            f" slower in {sum(r > 1 for r in only)}, at most {worst:.1f} ({where})"
+        )
+    return lines
