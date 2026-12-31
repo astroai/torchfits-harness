@@ -227,9 +227,13 @@ PREFIX="$BZIP2_PREFIX" "$ENV_PY" -m pip install -q --no-cache-dir --no-deps "$WH
 }
 "$ENV_PY" - <<'PY'
 import torch, torchfits
-import torchfits._C as _C
+try:
+    import torchfits._C as _C
+    has_bzip2 = getattr(_C, "HAS_BZIP2", None)
+except ImportError:
+    has_bzip2 = True  # 2.0 has no _C, and every build of it has bzip2
 print("subject:", torchfits.__version__, "torch", torch.__version__,
-      "cuda", torch.cuda.is_available(), "bzip2", getattr(_C, "HAS_BZIP2", None))
+      "cuda", torch.cuda.is_available(), "bzip2", has_bzip2)
 PY
 
 # A torchfits checkout is needed by three things that deliberately live outside
@@ -398,10 +402,10 @@ lane_examples() {
 lane_real_data() {
   fetch_real_data || return 1
   # Those two files are torchfits' own and need its environment: its conftest
-  # puts the checkout's src/ first, and the compiled _C extension only resolves
-  # from an interpreter where torchfits was built in place. The env persists on
-  # the scratch volume, so only the first run pays for the build.
-  if ! ( cd "$TF_DIR" && pixi run python -c 'import torchfits._C' ) >/dev/null 2>&1; then
+  # puts the checkout's src/ first, and the compiled extension (_C, or _native
+  # in 2.0) only resolves from an interpreter where torchfits was built in place.
+  # The env persists on the scratch volume, so only the first run pays for the build.
+  if ! ( cd "$TF_DIR" && { pixi run python -c 'import torchfits._C' || pixi run python -c 'import torchfits._native'; } ) >/dev/null 2>&1; then
     echo "--- building the torchfits dev environment in ${TF_DIR}"
     ( cd "$TF_DIR" && pixi install && pixi run dev ) || return 1
   fi

@@ -5,6 +5,7 @@ image) times, interleaved over rounds:
 
   read_subset      the public call, as the scorecard times it
   native_open      ``_C.SubsetReader(path, 0[, one_shot])`` then ``close()``
+                   (2.0: ``_native.ImageReader(path, 0)``)
   native_cutout    the same with one ``read`` in between
   native_read      one ``read`` from a reader kept open
   checks           the Python argument checks ``read_subset`` runs first
@@ -41,6 +42,8 @@ import sys
 import time
 from pathlib import Path
 from typing import Any, Callable
+
+from torchfits_harness import subject_at_least
 
 BOX = (1000, 1000, 1064, 1064)
 
@@ -132,37 +135,41 @@ def main() -> int:
 
     import fitsio
     import torchfits
-    import torchfits._C as cpp
     from torchfits._io_engine.device import validate_device
-    from torchfits._io_engine.paths import (
-        coerce_fits_path,
-        guard_fits_path,
-        is_remote_read_url,
-        require_bz2_support,
-    )
+    from torchfits._io_engine import paths
 
     large, small = _fixtures(args.fixtures)
     path, small_path = str(large), str(small)
     x1, y1, x2, y2 = BOX
-    try:
-        cpp.SubsetReader(path, 0, True).close()
-        modes: list[str | None] = [m for m in args.modes.split(",") if m]
-    except TypeError:
-        modes = [None]
-    native_args: tuple[Any, ...] = (path, 0) if modes == [None] else (path, 0, True)
+    modes: list[str | None] = [None]
+    native_args: tuple[Any, ...] = (path, 0)
+    if subject_at_least("2.0"):
+        from torchfits._native import ImageReader as SubsetReader
+    else:
+        from torchfits._C import SubsetReader
+
+        try:
+            SubsetReader(path, 0, True).close()
+            modes = [m for m in args.modes.split(",") if m]
+            native_args = (path, 0, True)
+        except TypeError:
+            pass
 
     def checks() -> None:
-        q = coerce_fits_path(path)
-        guard_fits_path(q, cfitsio_opens=False)
-        require_bz2_support(q)
+        q = paths.coerce_fits_path(path)
+        if subject_at_least("2.0"):
+            paths.guard_fits_path(q)
+        else:
+            paths.guard_fits_path(q, cfitsio_opens=False)
+            paths.require_bz2_support(q)
         validate_device("cpu")
-        is_remote_read_url(q)
+        paths.is_remote_read_url(q)
 
     def native_open() -> None:
-        cpp.SubsetReader(*native_args).close()
+        SubsetReader(*native_args).close()
 
     def native_cutout() -> None:
-        r = cpp.SubsetReader(*native_args)
+        r = SubsetReader(*native_args)
         r.read(x1, y1, x2, y2)
         r.close()
 
@@ -202,7 +209,7 @@ def main() -> int:
     for mode in modes:
         if mode is not None:
             os.environ["TORCHFITS_SUBSET_ONESHOT"] = mode
-        kept = cpp.SubsetReader(*native_args)
+        kept = SubsetReader(*native_args)
 
         def native_read(r: Any = kept) -> None:
             r.read(x1, y1, x2, y2)

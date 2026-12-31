@@ -31,6 +31,7 @@ from benchmarks.bench_contract import (
     write_json,
 )  # noqa: E402
 from benchmarks.bench_timing import time_medians_interleaved  # noqa: E402
+from torchfits_harness import subject_at_least  # noqa: E402
 
 _BENCH_HOST = socket.gethostname()
 
@@ -626,6 +627,11 @@ class FITSBenchmarkSuite:
         payload_bytes = sum(plane[hdu] for hdu in ext_sequence)
 
         def torchfits_sequence():
+            if subject_at_least("2.0"):
+                with torchfits.open(str(path)) as hdul:
+                    for hdu in ext_sequence:
+                        result = hdul[hdu].to_tensor()
+                    return result
             import torchfits._cpp as cpp
 
             handle = cpp.open_fits_file(str(path), "r")
