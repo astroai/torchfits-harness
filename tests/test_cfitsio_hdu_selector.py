@@ -15,6 +15,9 @@ single path `read(..., hdu=0)` returned SCI's pixels while `read_header`,
 These tests pin the CFITSIO convention rather than a torchfits invention:
 indexing is relative to the filter, the HDU *count* stays absolute, and an
 out-of-scope index raises on both paths alike.
+
+torchfits 2.0 has another rule for an ``hdu=`` beside a filter: both name an HDU
+of the whole file, so they have to agree. It is the same everywhere, too.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import pytest
 from astropy.io import fits
 
 import torchfits
+from torchfits_1x import IS_1X
 
 # name, shape -- deliberately all different, so a shape mismatch can never be
 # mistaken for agreement. Absolute HDU is the 1-based position in this list.
@@ -70,6 +74,8 @@ CASES = [
     ("[2]", 1),
     ("[3]", 0),
 ]
+if not IS_1X:
+    CASES = [case for case in CASES if not (case[0] and case[1])]
 
 
 def _absolute_index(suffix: str, hdu: int) -> int:
@@ -109,6 +115,20 @@ def test_header_names_the_same_hdu_the_data_path_read(mef, suffix, hdu):
         expected_name
     )
     assert torchfits.read_hdu_type(q, hdu) == "IMAGE"
+
+
+@pytest.mark.skipif(IS_1X, reason="hdu= counts from the filter in 1.x")
+@pytest.mark.parametrize(
+    "read",
+    [torchfits.read, torchfits.read_shape, torchfits.read_header],
+    ids=["read", "read_shape", "read_header"],
+)
+def test_a_filter_and_hdu_have_to_agree(mef, read):
+    """2.0: ``hdu=`` never counts from the filter, whoever reads."""
+    read(mef + "[1]", hdu=1)
+    read(mef + "[SCI]", hdu=1)
+    with pytest.raises(ValueError, match="names an HDU, and hdu=1 is another one"):
+        read(mef + "[2]", hdu=1)
 
 
 @pytest.mark.parametrize("suffix", ["[4]", "[9]"])
@@ -174,5 +194,8 @@ def test_table_hdu_indexing_is_relative_to_the_filter(tmp_path):
 
     assert torchfits.read_colnames(path + "[1]", 0) == ["A"]
     assert torchfits.read_nrows(path + "[1]", 0) == 5
-    with pytest.raises((OSError, RuntimeError)):
-        torchfits.read_colnames(path + "[1]", 1)
+    if IS_1X:
+        with pytest.raises((OSError, RuntimeError)):
+            torchfits.read_colnames(path + "[1]", 1)
+    else:
+        assert torchfits.read_colnames(path + "[1]", 1) == ["A"]

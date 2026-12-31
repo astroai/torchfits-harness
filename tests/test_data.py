@@ -21,6 +21,7 @@ from torchfits.data import (
     fits_collate_fn,
     make_loader,
 )
+from torchfits_1x import module_1x
 
 
 # ---------------------------------------------------------------------------
@@ -546,9 +547,7 @@ class TestMakeLoader:
             images = torch.stack([s[0] for s in batch])
             return images * 2.0
 
-        loader = make_loader(
-            ds, batch_size=4, collate_fn=my_collate
-        )
+        loader = make_loader(ds, batch_size=4, collate_fn=my_collate)
         batch = next(iter(loader))
         # Custom collate returns a tensor (not the default tuple)
         assert isinstance(batch, torch.Tensor)
@@ -777,7 +776,8 @@ def test_filtered_table_dataset_forwards_mmap_false(tmp_path, monkeypatch):
     and the predicate must still select the right rows.
     """
     import torchfits
-    import torchfits._C as cpp
+
+    cpp = module_1x("torchfits._C")
     from astropy.io import fits
 
     path = tmp_path / "cat.fits"

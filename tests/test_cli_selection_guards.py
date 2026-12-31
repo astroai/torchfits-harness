@@ -38,6 +38,7 @@ from astropy.io import fits
 
 import torchfits
 from torchfits.cli.common import UsageError, hdu_type_name, parse_hdu_list
+from torchfits_1x import module_1x
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -126,7 +127,9 @@ def mef(tmp_path_factory) -> str:
 
 
 def test_compressed_image_header_is_detected(compressed):
-    from torchfits.cli.common import is_compressed_image_header
+    is_compressed_image_header = module_1x(
+        "torchfits.cli.common"
+    ).is_compressed_image_header
 
     header = torchfits.read_header(compressed, 1)
     assert str(header.get("XTENSION", "")).strip().upper() == "BINTABLE"
@@ -135,7 +138,9 @@ def test_compressed_image_header_is_detected(compressed):
 
 def test_compression_cards_alone_identify_a_compressed_image():
     """ZIMAGE is the marker, but the Z* cards are the same signal."""
-    from torchfits.cli.common import is_compressed_image_header
+    is_compressed_image_header = module_1x(
+        "torchfits.cli.common"
+    ).is_compressed_image_header
 
     header = {"XTENSION": "BINTABLE", "ZCMPTYPE": "RICE_1"}
     assert is_compressed_image_header(header) is True
@@ -151,7 +156,9 @@ def test_compression_cards_alone_identify_a_compressed_image():
     ],
 )
 def test_plain_headers_are_not_compressed_images(header):
-    from torchfits.cli.common import is_compressed_image_header
+    is_compressed_image_header = module_1x(
+        "torchfits.cli.common"
+    ).is_compressed_image_header
 
     assert is_compressed_image_header(header) is False
 
@@ -249,14 +256,18 @@ def test_compress_can_recompress_its_own_output(image, tmp_path):
 
 
 def test_compressed_image_geometry_reads_the_z_cards(compressed):
-    from torchfits.cli.common import compressed_image_geometry
+    compressed_image_geometry = module_1x(
+        "torchfits.cli.common"
+    ).compressed_image_geometry
 
     header = torchfits.read_header(compressed, 1)
     assert compressed_image_geometry(header) == ((64, 64), "float32")
 
 
 def test_compressed_image_geometry_is_none_for_a_plain_image(image):
-    from torchfits.cli.common import compressed_image_geometry
+    compressed_image_geometry = module_1x(
+        "torchfits.cli.common"
+    ).compressed_image_geometry
 
     assert compressed_image_geometry(torchfits.read_header(image, 0)) is None
 
@@ -268,7 +279,9 @@ def test_compressed_cube_geometry_uses_the_z_axis_count():
     axis count happens to agree; a 3-4-5 cube has ``ZNAXIS=3`` against the tile
     table's ``NAXIS=2``, which is what makes the wrong card observable.
     """
-    from torchfits.cli.common import compressed_image_geometry
+    compressed_image_geometry = module_1x(
+        "torchfits.cli.common"
+    ).compressed_image_geometry
 
     cube = np.arange(3 * 4 * 5, dtype=np.float32).reshape(3, 4, 5)
     path = Path(tempfile.mkdtemp()) / "cube.fits"

@@ -15,6 +15,7 @@ import torchfits.transforms as T
 from torchfits.data import FitsCutoutDataset
 from torchfits.hdu import TensorHDU, TableHDURef
 from torchfits._io_engine.quantize import quantize_int16_robust, dequantize_int16
+from torchfits_1x import IS_1X
 
 mps_required = pytest.mark.skipif(
     not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()),
@@ -310,11 +311,16 @@ def test_validate_device_accepts_all_documented_forms() -> None:
 def test_validate_device_rejects_undocumented_forms() -> None:
     from torchfits._io_engine.device import validate_device
 
-    for bad in ("gpu", "cpu:0", "cuda:", "mps:", "cuda:abc", "mps:1:2", "cuda:-1", ""):
+    bad_forms = ["gpu", "cuda:", "mps:", "cuda:abc", "mps:1:2", "cuda:-1", ""]
+    if IS_1X:
+        bad_forms.append("cpu:0")
+    else:
+        assert validate_device("cpu:0") is not None  # as PyTorch takes it
+    for bad in bad_forms:
         with pytest.raises(ValueError) as exc_info:
             validate_device(bad)
         msg = str(exc_info.value)
-        for form in ("cpu", "cuda", "cuda:N", "mps", "mps:N"):
+        for form in ("cpu", "cuda", "cuda:N", "mps"):
             assert form in msg
 
 

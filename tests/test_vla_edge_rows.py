@@ -15,10 +15,10 @@ import numpy as np
 import pytest
 import torch
 from astropy.io import fits as afits
+from torchfits_1x import module_1x
 
 import torchfits
 import torchfits.table as ttable
-import torchfits._C as cpp
 
 
 def _vla_col(name, rows, dtype="<i4"):
@@ -74,12 +74,10 @@ def test_vla_flat_offsets_with_zero_length(tmp_path):
             afits.Column(name="N", format="J", array=np.arange(5, dtype="<i4")),
         ],
     )
-    out = cpp.read_fits_table_rows_numpy(path, 1, ["V", "N"], 1, -1, False)
-    values, offsets = out["V"]
-    assert np.array_equal(
-        np.asarray(values), np.array([5, 6, 50, 51, 52, 53], dtype="<i4")
-    )
-    assert np.array_equal(np.asarray(offsets), np.array([0, 0, 2, 2, 6, 6]))
+    column = ttable.read(path, hdu=1).column("V").combine_chunks()
+    assert column.values.to_pylist() == [5, 6, 50, 51, 52, 53]
+    assert column.values.type == "int32"
+    assert column.offsets.to_pylist() == [0, 0, 2, 2, 6, 6]
 
 
 def test_vla_zero_row_window(tmp_path):
@@ -188,21 +186,16 @@ def test_duplicate_column_request_returns_data(tmp_path):
     (None) tensor: the assembly loop used to move the same entry out twice."""
     path = _simple_table(tmp_path / "dupreq.fits")
     expected = np.arange(6, dtype="<i4") + 100
-    for call in (
-        lambda: cpp.read_fits_table(path, 1, ["I32", "I32"], False),
-        lambda: cpp.read_fits_table(path, 1, ["I32", "I32"], True),
-        lambda: cpp.read_fits_table_rows(path, 1, ["I32", "I32"], 1, -1, False),
-        lambda: cpp.read_fits_table_rows(path, 1, ["I32", "I32"], 1, 4, True),
-    ):
-        out = call()
-        assert out["I32"] is not None
-        assert np.array_equal(
-            np.asarray(out["I32"])[: len(expected)],
-            expected[: len(np.asarray(out["I32"]))],
-        )
-    out = cpp.read_fits_table_rows(path, 1, ["I16", "I32", "I16"], 1, -1, False)
-    assert out["I16"] is not None
-    assert out["I32"] is not None
+    for mmap in (False, True):
+        for num_rows in (-1, 4):
+            out = ttable.read_torch(
+                path, hdu=1, columns=["I32", "I32"], num_rows=num_rows, mmap=mmap
+            )
+            want = expected if num_rows == -1 else expected[:num_rows]
+            assert np.array_equal(np.asarray(out["I32"]), want), (mmap, num_rows)
+    out = ttable.read_torch(path, hdu=1, columns=["I16", "I32", "I16"])
+    assert np.array_equal(np.asarray(out["I16"]), np.arange(6, dtype="<i2") + 7)
+    assert np.array_equal(np.asarray(out["I32"]), expected)
 
 
 def test_duplicate_ttype_read_keeps_all_columns_valid(tmp_path):
@@ -213,18 +206,25 @@ def test_duplicate_ttype_read_keeps_all_columns_valid(tmp_path):
     for name, value in out.items():
         assert value is not None, name
     # Name lookups resolve to the first matching column.
-    got = cpp.read_fits_table_rows(path, 1, ["I32"], 1, -1, False)
+    got = ttable.read_torch(path, hdu=1, columns=["I32"])
     assert np.array_equal(np.asarray(got["I32"]), np.arange(6, dtype="<i4") + 100)
 
 
 def test_error_messages_include_details(tmp_path):
     """Diagnostics belong inside the exception, not on stderr (A-07)."""
     path = _simple_table(tmp_path / "msgs.fits")
+    for mmap in (False, True):
+        # The columns that are there travel with the error.
+        with pytest.raises((KeyError, RuntimeError), match="nope") as excinfo:
+            ttable.read_torch(path, hdu=1, columns=["nope"], mmap=mmap)
+        assert "I32" in str(excinfo.value)
+
+
+def test_error_message_of_the_binding_names_the_row(tmp_path):
+    cpp = module_1x("torchfits._C")
+    path = _simple_table(tmp_path / "msgs.fits")
     with pytest.raises(RuntimeError, match=r"Invalid start row.*99"):
         cpp.read_fits_table_rows(path, 1, [], 99, -1, False)
-    with pytest.raises(RuntimeError, match=r"Column not found: nope") as excinfo:
-        cpp.read_fits_table_rows(path, 1, ["nope"], 1, -1, False)
-    assert "I32" in str(excinfo.value)  # available columns travel with the error
 
 
 def test_empty_table_unknown_column_raises(tmp_path):
@@ -233,13 +233,12 @@ def test_empty_table_unknown_column_raises(tmp_path):
         tmp_path / "empty.fits",
         [afits.Column(name="A", format="J", array=np.arange(0, dtype="<i4"))],
     )
-    for call in (
-        lambda: cpp.read_fits_table(path, 1, ["nope"], False),
-        lambda: cpp.read_fits_table(path, 1, ["nope"], True),
-        lambda: cpp.read_fits_table_rows(path, 1, ["nope"], 1, -1, False),
-    ):
-        with pytest.raises(RuntimeError, match=r"Column not found: nope"):
-            call()
+    for mmap in (False, True):
+        for num_rows in (-1, 0):
+            with pytest.raises((KeyError, RuntimeError), match="nope"):
+                ttable.read_torch(
+                    path, hdu=1, columns=["nope"], num_rows=num_rows, mmap=mmap
+                )
 
 
 def test_empty_table_valid_columns_still_empty(tmp_path):
@@ -258,9 +257,10 @@ def test_empty_table_valid_columns_still_empty(tmp_path):
 
     empty = _write(tmp_path / "empty2.fits", cols(0))
     full = _write(tmp_path / "full2.fits", cols(3))
-    for args, names in (((["A"], False), ["A"]), (([], True), ["A", "B"])):
-        got = dict(cpp.read_fits_table(empty, 1, *args))
-        ref = dict(cpp.read_fits_table(full, 1, *args))
+    for args, names in (((["A"], False), ["A"]), ((None, True), ["A", "B"])):
+        columns, mmap = args
+        got = ttable.read_torch(empty, hdu=1, columns=columns, mmap=mmap)
+        ref = ttable.read_torch(full, hdu=1, columns=columns, mmap=mmap)
         assert list(got) == names, args
         for name in names:
             assert isinstance(got[name], torch.Tensor), (args, name)

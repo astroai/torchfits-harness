@@ -21,6 +21,7 @@ Scope and guarantees:
 
 from __future__ import annotations
 
+import gzip
 import os
 import subprocess
 
@@ -29,6 +30,7 @@ import pytest
 import torch
 
 import torchfits
+from torchfits_1x import IS_1X
 
 STANDARD_ALGOS = ["RICE_1", "GZIP_1", "GZIP_2", "HCOMPRESS_1", "PLIO_1"]
 ALL_ALGOS = STANDARD_ALGOS + ["BZIP2_1"]
@@ -173,7 +175,7 @@ def test_standard_algo_lossless_matrix_exact(tmp_path, algo, dtype):
     assert out.dtype == data.dtype
     assert torch.equal(out, data)
 
-    header = torchfits.read_header(path, hdu=1)
+    header = torchfits.read_header(path, hdu=1, decompress=False)
     assert header["ZCMPTYPE"] == algo
 
     _assert_astropy_matches(path, data)
@@ -194,7 +196,7 @@ def test_plio_positive_integer_lossless(tmp_path, dtype, positive):
     out = torchfits.read(path, hdu=1)
     assert torch.equal(out, data)
 
-    header = torchfits.read_header(path, hdu=1)
+    header = torchfits.read_header(path, hdu=1, decompress=False)
     assert header["ZCMPTYPE"] == "PLIO_1"
 
     if dtype == "uint16":
@@ -279,7 +281,7 @@ def test_bzip2_roundtrip_exact(tmp_path, dtype, bzip2_available):
     assert out.dtype == data.dtype
     assert torch.equal(out, data)
 
-    header = torchfits.read_header(path, hdu=1)
+    header = torchfits.read_header(path, hdu=1, decompress=False)
     assert header["ZCMPTYPE"] == "BZIP2_1"
 
     from astropy.io import fits
@@ -357,6 +359,14 @@ def _table_bytes(path: str) -> bytes:
     raise AssertionError(f"{path}: no XTENSION header found")
 
 
+def _unpacked_tiles(path: str) -> list[bytes]:
+    """The bytes inside the gzip stream of each tile."""
+    from astropy.io import fits
+
+    with fits.open(path, disable_image_compression=True) as hdul:
+        return [gzip.decompress(tile) for tile in hdul[1].data["COMPRESSED_DATA"]]
+
+
 @requires_fpack
 @pytest.mark.parametrize(
     "algo,flag",
@@ -370,6 +380,9 @@ def _table_bytes(path: str) -> bytes:
 )
 def test_fpack_byte_identity(tmp_path, algo, flag):
     """torchfits output is byte-identical (table + heap) to fpack.
+
+    2.0 has a deflate of its own, so its gzip streams are others than those of
+    zlib, and the bytes inside them are the same.
 
     The pinned reference CLI at ``_REFERENCE_FPACK`` (built from the same
     vendored CFITSIO source) still takes precedence over any fpack found on
@@ -400,4 +413,7 @@ def test_fpack_byte_identity(tmp_path, algo, flag):
             f"{_FPACK} cannot apply {algo} (flag {flag}): "
             f"exit {proc.returncode}: {proc.stderr.strip()[:200]}"
         )
+    if algo.startswith("GZIP") and not IS_1X:
+        assert _unpacked_tiles(torch_path) == _unpacked_tiles(str(plain) + ".fz")
+        return
     assert _table_bytes(torch_path) == _table_bytes(str(plain) + ".fz")

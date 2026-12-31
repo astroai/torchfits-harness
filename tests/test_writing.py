@@ -6,6 +6,7 @@ import torch
 from astropy.io import fits
 
 import torchfits
+from torchfits_1x import module_1x
 
 
 def test_writing(tmp_path):
@@ -66,6 +67,7 @@ def test_header_card_write_failure_is_not_silent(monkeypatch, tmp_path):
     ``_write_header_cards_if_supported`` helper before torchfits 1.4.0 moved
     it.)
     """
+    cpp = module_1x("torchfits._C")
     path = tmp_path / "header_failure.fits"
     torchfits.write(str(path), torch.zeros((2, 2)), overwrite=True)
     before = path.read_bytes()
@@ -73,7 +75,7 @@ def test_header_card_write_failure_is_not_silent(monkeypatch, tmp_path):
     def fail(*_args, **_kwargs):
         raise RuntimeError("header write failed")
 
-    monkeypatch.setattr(torchfits._C, "write_hdu_header_cards", fail)
+    monkeypatch.setattr(cpp, "write_hdu_header_cards", fail)
     with pytest.raises(RuntimeError, match="header write failed"):
         torchfits.write(
             str(path),
@@ -90,7 +92,7 @@ def test_native_hdu_tensor_failure_is_not_replaced_by_empty_image(tmp_path):
         def to_tensor(self):
             raise RuntimeError("cannot materialize image")
 
-    import torchfits._cpp as cpp
+    cpp = module_1x("torchfits._cpp")
 
     with pytest.raises(RuntimeError, match="cannot materialize image"):
         cpp.write_fits_file(str(tmp_path / "broken.fits"), [BrokenHDU()], True)
@@ -104,7 +106,9 @@ def test_failed_overwrite_preserves_existing_file(tmp_path):
 
     # Invalid input is a ValueError since torchfits' "io: Let write() raise
     # the documented ValueError for invalid input".
-    with pytest.raises(ValueError, match="Unsupported object/structure"):
+    with pytest.raises(
+        ValueError, match="Unsupported object/structure|cannot write column 'bad'"
+    ):
         torchfits.write(
             str(path),
             {"bad": [{"nested": "object"}]},
@@ -272,7 +276,9 @@ def test_table_write_vla_bool_uint8_mix_takes_their_promotion(tmp_path):
 def test_table_write_vla_string_items_rejected(tmp_path):
     path = str(tmp_path / "vla_str.fits")
     table = {"VLA": [np.array([1, 2], dtype=np.int32), "oops"]}
-    with pytest.raises(ValueError, match="Dictionary table writes"):
+    with pytest.raises(
+        ValueError, match="Dictionary table writes|cannot write column 'VLA'"
+    ):
         torchfits.write(path, table, overwrite=True)
 
 

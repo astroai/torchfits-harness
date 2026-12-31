@@ -54,7 +54,9 @@ def test_bitpix_matrix_matches_astropy(
         np.testing.assert_array_equal(expected, data.numpy().astype(expected.dtype))
 
     assert torchfits.read_shape(str(path))[0] == bitpix
-    np.testing.assert_array_equal(torchfits.read_tensor(str(path)).numpy(), data.numpy())
+    np.testing.assert_array_equal(
+        torchfits.read_tensor(str(path)).numpy(), data.numpy()
+    )
 
     import fitsio
 
@@ -72,7 +74,9 @@ def test_unsigned_convention_uses_bzero(tmp_path: Path) -> None:
         assert header["BZERO"] == 32768.0
         np.testing.assert_array_equal(np.asarray(hdul[0].data), data.numpy())
     # Re-reading physical values must not double-apply BZERO.
-    np.testing.assert_array_equal(torchfits.read_tensor(str(path)).numpy(), data.numpy())
+    np.testing.assert_array_equal(
+        torchfits.read_tensor(str(path)).numpy(), data.numpy()
+    )
 
 
 def test_mef_surgery_and_checksums(tmp_path: Path) -> None:
@@ -119,16 +123,15 @@ def test_image_compression_roundtrips_through_astropy(
         assert len(hdul) == 2
         assert isinstance(hdul[1], fits.CompImageHDU)
         got = np.asarray(hdul[1].data)
-    assert torchfits.read_header(str(path), 1)["ZCMPTYPE"] == algorithm
+    stored = torchfits.read_header(str(path), 1, decompress=False)
+    assert stored["ZCMPTYPE"] == algorithm
     expected = data.numpy()
     if algorithm in {"RICE_1", "GZIP_1"}:
         np.testing.assert_array_equal(got, expected)
     else:
         assert np.max(np.abs(got.astype(np.int64) - expected.astype(np.int64))) <= 8
 
-    np.testing.assert_array_equal(
-        torchfits.read_tensor(str(path), hdu=1).numpy(), got
-    )
+    np.testing.assert_array_equal(torchfits.read_tensor(str(path), hdu=1).numpy(), got)
 
 
 def test_plio_compression_roundtrips_through_astropy(tmp_path: Path) -> None:

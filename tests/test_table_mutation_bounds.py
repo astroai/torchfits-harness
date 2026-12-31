@@ -32,7 +32,7 @@ import pytest
 from astropy.io import fits as afits
 
 import torchfits
-import torchfits._C as cpp
+from torchfits_1x import module_1x
 
 
 def _write_table(path, n_rows=6, string_column=False) -> str:
@@ -222,6 +222,7 @@ def test_the_cpp_writers_disagree_about_an_over_long_window(tmp_path):
     guard becomes redundant and can be dropped (but the up-front check is
     still the only thing that keeps the *two routes* consistent).
     """
+    cpp = module_1x("torchfits._C")
     path = _write_table(str(tmp_path / "m.fits"))
     payload = {
         "A": np.arange(6, dtype=np.int64),
@@ -255,8 +256,7 @@ def test_stale_header_row_count_does_not_become_a_grown_table(tmp_path, monkeypa
     length"), and ``update_rows`` must propagate that refusal rather than
     retry through the writer that grows the table.
     """
-    import torchfits._table.mutation as mutation_mod
-
+    mutation_mod = module_1x("torchfits._table.mutation")
     path = _write_table(str(tmp_path / "t.fits"))
     digest_before = _digest(path)
     real = mutation_mod._naxis2_row_count

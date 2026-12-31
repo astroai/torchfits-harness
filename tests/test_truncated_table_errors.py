@@ -10,6 +10,7 @@ from astropy.io import fits as afits
 
 import torchfits
 import torchfits.table as ttable
+from torchfits_1x import module_1x
 
 
 def _open_fd_count() -> int:
@@ -110,8 +111,6 @@ def test_rejected_truncated_mmap_call_releases_its_descriptor(
     The descriptor is now adopted by an RAII guard as soon as ``open``
     succeeds, and handed to the mapping guard only once the mapping exists.
     """
-    import torchfits._C as cpp
-
     if operation == "read":
         call = lambda: torchfits.read(truncated_table, hdu=1, mmap=True)  # noqa: E731
     else:
@@ -133,7 +132,11 @@ def test_rejected_truncated_mmap_call_releases_its_descriptor(
     assert leaked < calls, (
         f"{operation} leaked {leaked} descriptors over {calls} rejected calls"
     )
-    # The binding is the same code path the public entry points take; pin it
-    # directly too so a future wrapper cannot hide a regression here.
+
+
+def test_the_binding_refuses_a_truncated_table(truncated_table):
+    """The code that the public entry points take, called directly, so that a
+    wrapper cannot hide a regression here."""
+    cpp = module_1x("torchfits._C")
     with pytest.raises(RuntimeError, match=TRUNCATED):
         cpp.read_fits_table_rows(truncated_table, 1, [], 1, -1, True)

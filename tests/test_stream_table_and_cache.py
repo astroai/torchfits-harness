@@ -7,6 +7,7 @@ from unittest import mock
 
 import pytest
 import torch
+from torchfits_1x import module_1x
 
 
 def test_read_cpp_table_chunk_defers_header_when_read_fails():
@@ -17,8 +18,8 @@ def test_read_cpp_table_chunk_defers_header_when_read_fails():
     ``_read_scan`` to ``_read_strategies`` in the torchfits RC; the fault is
     injected there (mmap=False, so the buffered reader is the only attempt).
     """
-    from torchfits._table import _read_scan as scan_mod
-    from torchfits._table import _read_strategies as strategies_mod
+    scan_mod = module_1x("torchfits._table._read_scan")
+    strategies_mod = module_1x("torchfits._table._read_strategies")
 
     fake_header = mock.Mock(name="read_header")
 
@@ -76,7 +77,7 @@ def test_sigmaclip_clips_outlier():
 
 
 def test_stream_table_skips_header_when_total_rows_given(tmp_path):
-    from torchfits._io_engine.table_streaming import stream_table
+    stream_table = module_1x("torchfits._io_engine.table_streaming").stream_table
 
     f = tmp_path / "empty.fits"
     f.write_bytes(b"\x00")  # only needs to exist
@@ -89,14 +90,14 @@ def test_stream_table_skips_header_when_total_rows_given(tmp_path):
 
 
 def test_stream_table_missing_path_raises():
-    from torchfits._io_engine.table_streaming import stream_table
+    stream_table = module_1x("torchfits._io_engine.table_streaming").stream_table
 
     with pytest.raises(FileNotFoundError):
         list(stream_table(lambda *_: None, "/no/such/torchfits_stream.fits"))
 
 
 def test_stream_table_accepts_cfitsio_extended_local_path(tmp_path):
-    from torchfits._io_engine.table_streaming import stream_table
+    stream_table = module_1x("torchfits._io_engine.table_streaming").stream_table
 
     f = tmp_path / "t.fits"
     f.write_bytes(b"\x00")
@@ -164,7 +165,8 @@ def test_stream_table_scaled_probe_failure_routes_to_buffered(tmp_path, monkeypa
     import numpy as np
 
     import torchfits
-    from torchfits._io_engine.table_streaming import stream_table
+
+    stream_table = module_1x("torchfits._io_engine.table_streaming").stream_table
 
     path, expected = _write_scaled_table(tmp_path)
 
@@ -197,7 +199,8 @@ def test_stream_table_probe_io_error_propagates(tmp_path, monkeypatch):
     from astropy.io import fits
 
     import torchfits
-    from torchfits._io_engine.table_streaming import stream_table
+
+    stream_table = module_1x("torchfits._io_engine.table_streaming").stream_table
 
     path = str(tmp_path / "plain.fits")
     table = fits.BinTableHDU.from_columns(

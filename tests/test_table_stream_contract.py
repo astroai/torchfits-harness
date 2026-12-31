@@ -31,9 +31,8 @@ import torch
 from astropy.io import fits
 
 import torchfits
-import torchfits._C as cpp
-from torchfits._io_engine.table_reader_api import open_table_reader
-from torchfits._io_engine.table_streaming import stream_table
+from torchfits import open_table_reader
+from torchfits_1x import module_1x
 
 # Row payloads of the VLA table, in row order.
 _VLA_ROWS = [[1, 2], [3, 4, 5], [6], [7, 8, 9, 10], [11]]
@@ -70,6 +69,12 @@ def _row_length(value: Any) -> int:
     if isinstance(value, torch.Tensor):
         return int(value.shape[0])
     return len(value)
+
+
+def _chunks(path: str, mmap: bool) -> list[dict]:
+    """The table in chunks of two rows (1.x: ``table_streaming.stream_table``)."""
+    with torchfits.open(path) as hdul:
+        return list(hdul[1].iter_rows(batch_size=2, mmap=mmap))
 
 
 def _vla_contents(payload: Any) -> list:
@@ -278,7 +283,7 @@ def test_table_handle_matches_cold_read_on_device(tmp_path):
 
 def test_stream_table_reads_vla_tables_over_the_mmap_request(tmp_path):
     path = _write_vla_table(tmp_path / "vla.fits")
-    chunks = list(stream_table(torchfits.read_header, path, 1, chunk_rows=2, mmap=True))
+    chunks = _chunks(path, mmap=True)
     assert [chunk["A"].tolist() for chunk in chunks] == [[0, 1], [2, 3], [4]]
     assert [len(chunk["P"]) for chunk in chunks] == [2, 2, 1]
     assert [item.tolist() for chunk in chunks for item in chunk["P"]] == _VLA_ROWS
@@ -286,12 +291,8 @@ def test_stream_table_reads_vla_tables_over_the_mmap_request(tmp_path):
 
 def test_stream_table_mmap_and_buffered_routes_agree_on_vla(tmp_path):
     path = _write_vla_table(tmp_path / "vla.fits")
-    mmap_chunks = list(
-        stream_table(torchfits.read_header, path, 1, chunk_rows=2, mmap=True)
-    )
-    buffered = list(
-        stream_table(torchfits.read_header, path, 1, chunk_rows=2, mmap=False)
-    )
+    mmap_chunks = _chunks(path, mmap=True)
+    buffered = _chunks(path, mmap=False)
     assert [chunk["A"].tolist() for chunk in mmap_chunks] == [
         chunk["A"].tolist() for chunk in buffered
     ]
@@ -300,8 +301,9 @@ def test_stream_table_mmap_and_buffered_routes_agree_on_vla(tmp_path):
     ]
 
 
-def _record_mmap_flags(path, chunk_rows=2):
+def _record_mmap_flags(path):
     """Run a stream and return the mmap flag of every read_fits_table_rows call."""
+    cpp = module_1x("torchfits._C")
     flags = []
     original = cpp.read_fits_table_rows
 
@@ -311,11 +313,7 @@ def _record_mmap_flags(path, chunk_rows=2):
 
     cpp.read_fits_table_rows = spy
     try:
-        list(
-            stream_table(
-                torchfits.read_header, path, 1, chunk_rows=chunk_rows, mmap=True
-            )
-        )
+        _chunks(path, mmap=True)
     finally:
         cpp.read_fits_table_rows = original
     return flags

@@ -26,6 +26,7 @@ import pytest
 import torch
 
 import torchfits
+from torchfits_1x import module_1x
 
 IMAGE_DTYPES = [
     (torch.int8, np.int8),
@@ -448,7 +449,7 @@ def test_cpp_append_rows_truncates_wide_strings_to_field_width(tmp_path):
     path = str(tmp_path / "ascii_raw.fits")
     torchfits.table.write(path, table, table_type="ascii", overwrite=True)
 
-    torchfits._C.append_fits_table_rows(path, 1, {"NAME": ["z" * 12]})
+    module_1x("torchfits._C").append_fits_table_rows(path, 1, {"NAME": ["z" * 12]})
 
     from astropy.io import fits
 
@@ -525,7 +526,7 @@ def test_filtered_gather_bit_and_logical_decode_matches_mask(tmp_path, mmap):
 def test_filtered_rejects_unsupported_column_types(tmp_path):
     """Filtering on LOGICAL/STRING columns raises instead of silently
     matching nothing (garbage in, garbage out)."""
-    import torchfits._C as cpp
+    cpp = module_1x("torchfits._C")
 
     path = str(tmp_path / "bit_gather.fits")
     _write_bit_table(path)

@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 import torchfits
-import torchfits._C as cpp
-from torchfits._io_engine import table_api
+from torchfits_1x import module_1x
+from torchfits_harness import subject_at_least
 
 
 def _write_table(path) -> str:
@@ -28,6 +28,7 @@ def test_read_torch_rejects_unknown_mmap_string(tmp_path):
 
 def test_read_table_surfaces_unexpected_thin_errors(tmp_path, monkeypatch):
     """Programming errors must not be masked by the read_func fallback."""
+    table_api = module_1x("torchfits._io_engine.table_api")
     path = _write_table(tmp_path / "t.fits")
 
     def broken(*_a, **_k):
@@ -40,6 +41,7 @@ def test_read_table_surfaces_unexpected_thin_errors(tmp_path, monkeypatch):
 
 def test_read_table_falls_back_on_read_errors(tmp_path, monkeypatch):
     """Expected read failures keep the documented read_func fallback."""
+    table_api = module_1x("torchfits._io_engine.table_api")
     import warnings
 
     path = _write_table(tmp_path / "t.fits")
@@ -61,6 +63,8 @@ def test_read_table_falls_back_on_read_errors(tmp_path, monkeypatch):
 def test_where_filtered_io_errors_propagate(tmp_path, monkeypatch):
     """IO errors on the filtered gather must surface, not become a generic
     "Failed to apply where" RuntimeError (r4c-10)."""
+    table_api = module_1x("torchfits._io_engine.table_api")
+    cpp = module_1x("torchfits._C")
     path = _write_table(tmp_path / "t.fits")
 
     def unavailable(*_a, **_k):
@@ -77,6 +81,8 @@ def test_where_filtered_io_errors_propagate(tmp_path, monkeypatch):
 
 def test_where_filtered_binding_failures_keep_contract(tmp_path, monkeypatch):
     """Binding failures keep the established RuntimeError contract (chained)."""
+    table_api = module_1x("torchfits._io_engine.table_api")
+    cpp = module_1x("torchfits._C")
     path = _write_table(tmp_path / "t.fits")
 
     def unavailable(*_a, **_k):
@@ -129,7 +135,7 @@ def _extend_table_header_with_zero_repeat_field(path, tmp_path) -> str:
     return os.fspath(out)
 
 
-def test_zero_repeat_tform_is_rejected_not_silently_borrowed(tmp_path) -> None:
+def test_zero_repeat_tform_never_borrows_a_neighbour(tmp_path) -> None:
     """A zero-width column must not be filled with a neighbouring column's bytes.
 
     Regression: ``analyze_table`` validated the TFORM repeat count for overflow
@@ -142,8 +148,9 @@ def test_zero_repeat_tform_is_rejected_not_silently_borrowed(tmp_path) -> None:
         astropy   DDDD -> array([], shape=(2, 0))   # zero width, no data
         torchfits DDDD -> [286331154, 0]            # 0x11111112: AAA's row-1 value
 
-    So the answer was not garbage but another column's plausible data. Rejecting
-    it at open time also makes the two bounds agree.
+    So the answer was not garbage but another column's plausible data. 1.3.2 to
+    1.4.1 refused the file at open time. Since 1.4.2 the column has zero width,
+    as in Astropy.
     """
     path = tmp_path / "good.fits"
     cols = [
@@ -169,8 +176,15 @@ def test_zero_repeat_tform_is_rejected_not_silently_borrowed(tmp_path) -> None:
         assert hdul[1].columns.names == ["AAA", "BBB", "CCC", "DDDD"]
         assert hdul[1].data["DDDD"].shape == (2, 0)
 
-    with pytest.raises(RuntimeError, match=r"repeat count must be positive.*DDDD"):
-        torchfits.table.read(bad, hdu=1)
+    if not subject_at_least("1.4.2"):
+        with pytest.raises(RuntimeError, match=r"repeat count must be positive.*DDDD"):
+            torchfits.table.read(bad, hdu=1)
+        return
+    out = torchfits.table.read_torch(bad, hdu=1)
+    assert tuple(out["DDDD"].shape) == (2, 0)
+    assert torchfits.table.read(bad, hdu=1)["DDDD"].to_pylist() == [[], []]
+    for name, value in (("AAA", 0x11111111), ("BBB", 0x22222222), ("CCC", 0x33333333)):
+        assert out[name][:, 0].tolist() == [value, value + 1], name
 
 
 # ---------------------------------------------------------------------------
@@ -212,7 +226,7 @@ def test_row_slice_still_accepts_the_supported_shapes(tmp_path):
 
 def test_normalize_row_slice_internal_sentinel_is_still_minus_one():
     """`-1` stays the internal all-rows sentinel; only user input is refused."""
-    from torchfits._table.utils import _normalize_row_slice
+    _normalize_row_slice = module_1x("torchfits._table.utils")._normalize_row_slice
 
     assert _normalize_row_slice(None) == (1, -1)
     assert _normalize_row_slice(slice(0, 3)) == (1, 3)

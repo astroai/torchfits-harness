@@ -1,7 +1,7 @@
 """Strided DLPack payloads and mmap row updates (R8 slice A pins).
 
-`update_fits_table_rows_mmap` receives payloads through the DLPack protocol,
-so element offsets must honor the payload's strides: writing through a
+`table.update_rows(mmap=True)` hands its payloads to the extension as they
+are, so element offsets must honor the payload's strides: writing through a
 non-contiguous view (e.g. ``t[::2]``, a Fortran-order slice, a negative
 stride) must land exactly the logical values, for numeric columns as well as
 bool/uint8/string. A 0-d payload carries no stride array at all and must be
@@ -21,15 +21,15 @@ from astropy.io import fits as afits
 import torch
 import torchfits
 import torchfits.table as ttable
-import torchfits._C as cpp
+from torchfits_1x import IS_1X
 
 
 def _extension_subprocess_env() -> dict[str, str]:
     """A fresh interpreter does not inherit this process's loaded libtorch.
 
-    The extension links libc10 without an rpath. ``scripts/cibw_test.sh``
+    The extension of 1.3 links libc10 without an rpath. ``scripts/cibw_test.sh``
     exports the same directory for wheel tests; this crash-isolation child
-    needs it too, or ``import torchfits._C`` dies before the code under test.
+    needs it too, or the import dies before the code under test.
     """
     lib = os.path.join(os.path.dirname(torch.__file__), "lib")
     env = os.environ.copy()
@@ -90,7 +90,7 @@ def test_strided_1d_payloads_roundtrip_exact(tmp_path):
     # wrong half of each base array.
     for k, v in payload.items():
         assert v.base is not None, k
-    cpp.update_fits_table_rows_mmap(path, 1, payload, 1, nrows)
+    ttable.update_rows(path, payload, row_slice=(0, nrows), mmap=True)
 
     got = _read(path)
     for k, v in payload.items():
@@ -113,11 +113,11 @@ def test_strided_2d_views_roundtrip_exact(tmp_path):
     col_strided = wide[:, :2]  # element strides (1, 4)
     assert col_strided.strides == (4, 40)
 
-    cpp.update_fits_table_rows_mmap(path, 1, {"V2": row_strided}, 1, nrows)
+    ttable.update_rows(path, {"V2": row_strided}, row_slice=(0, nrows), mmap=True)
     got = _read(path)["V2"]
     assert np.array_equal(got, row_strided)
 
-    cpp.update_fits_table_rows_mmap(path, 1, {"V2": col_strided}, 1, nrows)
+    ttable.update_rows(path, {"V2": col_strided}, row_slice=(0, nrows), mmap=True)
     got = _read(path)["V2"]
     assert np.array_equal(got, col_strided)
 
@@ -127,7 +127,7 @@ def test_negative_strided_view_roundtrip_exact(tmp_path):
     base = np.arange(20, dtype="<i4") + 300
     view = base[::-2]
     assert view.strides == (-8,)
-    cpp.update_fits_table_rows_mmap(path, 1, {"I32": view}, 1, 10)
+    ttable.update_rows(path, {"I32": view}, row_slice=(0, 10), mmap=True)
     got = _read(path)["I32"]
     assert np.array_equal(got, np.ascontiguousarray(view))
 
@@ -150,9 +150,9 @@ def test_zero_dim_payload_single_row_update(tmp_path):
     path = _write_table(tmp_path / "s0d.fits", nrows=3)
     code = (
         "import torch\n"
-        "import numpy as np, torchfits, torchfits._C as cpp\n"
-        f"cpp.update_fits_table_rows_mmap({path!r}, 1, "
-        "{'I32': np.array(42, dtype='<i4')}, 1, 1)\n"
+        "import numpy as np, torchfits\n"
+        f"torchfits.table.update_rows({path!r}, "
+        "{'I32': np.array(42, dtype='<i4')}, row_slice=(0, 1), mmap=True)\n"
         f"print(int(torchfits.read({path!r}, hdu=1)['I32'][0]))\n"
     )
     proc = subprocess.run(
@@ -194,11 +194,16 @@ def test_scaled_column_update_roundtrips_physical_values(tmp_path):
     assert np.array_equal(got, payload.astype(np.float64))
 
 
-def test_scaled_column_forced_mmap_update_raises(tmp_path):
-    """Forced mmap updates cannot inverse-scale; they must refuse, not write
-    raw bits under a physical-value payload."""
+def test_scaled_column_forced_mmap_update_never_stores_raw_bits(tmp_path):
+    """The mmap writer of 1.x cannot inverse-scale: it must refuse, not write
+    raw bits under a physical-value payload. 2.0 scales on every route."""
     path = _make_scaled_column_table(tmp_path / "scaled2.fits")
     payload = np.array([3, 5, 7, 9, 11], dtype="<i2")
+    if not IS_1X:
+        ttable.update_rows(path, {"S": payload}, row_slice=(0, 5), mmap=True)
+        with afits.open(path) as hdul:
+            assert hdul[1].data["S"].tolist() == payload.tolist()
+        return
     with pytest.raises(RuntimeError, match="not supported for mmap"):
         ttable.update_rows(path, {"S": payload}, row_slice=(0, 5), mmap=True)
     # refused before any write: the file still reads as the original raw 0..4
@@ -214,5 +219,6 @@ def test_duplicate_ttype_update_hits_read_visible_column(tmp_path):
         hdul[1].header["TTYPE2"] = "I32"  # I16 column renamed to duplicate I32
     payload = np.array([90, 91, 92, 93], dtype="<i4")
     ttable.update_rows(path, {"I32": payload}, row_slice=(0, 4), mmap=True)
-    got = cpp.read_fits_table(path, 1, ["I32"], True)
-    assert np.array_equal(np.asarray(got["I32"]), payload)
+    for mmap in (True, False):
+        got = ttable.read_torch(path, hdu=1, columns=["I32"], mmap=mmap)
+        assert np.array_equal(np.asarray(got["I32"]), payload)

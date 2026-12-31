@@ -6,6 +6,7 @@ import pytest
 import torch
 
 import torchfits
+from torchfits_1x import IS_1X, module_1x
 
 
 def _make_basic_table_file() -> str:
@@ -46,7 +47,7 @@ def test_update_rows_mmap_forced_failure_not_swallowed(tmp_path):
     path = str(tmp_path / "test_mmap_swallow.fits")
     torchfits.table.write(path, {"A": np.array([1, 2, 3])})
 
-    import torchfits._C as cpp
+    cpp = module_1x("torchfits._C")
 
     original_mmap = cpp.update_fits_table_rows_mmap
 
@@ -555,8 +556,12 @@ def test_insert_column_writes_unsigned_vla_cells_with_their_offset(dtype, tform,
     path = tempfile.NamedTemporaryFile(suffix=".fits", delete=False)
     path.close()
     try:
-        torchfits.table.write(path.name, {"A": np.arange(2, dtype=np.int32)}, overwrite=True)
-        torchfits.table.insert_column(path.name, "U", [np.array(c, dtype=dtype) for c in cells])
+        torchfits.table.write(
+            path.name, {"A": np.arange(2, dtype=np.int32)}, overwrite=True
+        )
+        torchfits.table.insert_column(
+            path.name, "U", [np.array(c, dtype=dtype) for c in cells]
+        )
         header = torchfits.read_header(path.name, 1)
         assert str(header["TFORM2"]).startswith(f"1P{tform}")
         assert int(header["TZERO2"]) == tzero
@@ -608,8 +613,12 @@ def test_infer_fits_scalar_code_uint8_still_maps_to_b():
     path = tempfile.NamedTemporaryFile(suffix=".fits", delete=False)
     path.close()
     try:
-        torchfits.table.write(path.name, {"A": np.arange(2, dtype=np.int32)}, overwrite=True)
-        torchfits.table.insert_column(path.name, "U", np.array([1, 255], dtype=np.uint8))
+        torchfits.table.write(
+            path.name, {"A": np.arange(2, dtype=np.int32)}, overwrite=True
+        )
+        torchfits.table.insert_column(
+            path.name, "U", np.array([1, 255], dtype=np.uint8)
+        )
         assert torchfits.read_header(path.name, 1)["TFORM2"] in ("B", "1B")
         assert torchfits.read(path.name, hdu=1)["U"].tolist() == [1, 255]
     finally:
@@ -737,7 +746,7 @@ def test_table_write_rejects_3d_column_instead_of_truncating():
     ``append_rows`` already rejected >2D; the public Python layer does too, so this
     pins the native boundary, which is the layer that actually talks to CFITSIO.
     """
-    from torchfits import _C
+    _C = module_1x("torchfits._C")
 
     column = np.arange(4 * 3 * 5, dtype=np.int32).reshape(4, 3, 5)
     handle = tempfile.NamedTemporaryFile(suffix=".fits", delete=False)
@@ -757,7 +766,7 @@ def test_table_write_rejects_3d_column_instead_of_truncating():
 
 def test_table_write_still_accepts_1d_and_2d_columns():
     """The >2D rejection must not narrow what the native writer accepts."""
-    from torchfits import _C
+    _C = module_1x("torchfits._C")
 
     handle = tempfile.NamedTemporaryFile(suffix=".fits", delete=False)
     handle.close()
@@ -782,6 +791,7 @@ def test_table_write_still_accepts_1d_and_2d_columns():
     finally:
         os.unlink(handle.name)
 
+
 def test_rejected_mmap_update_leaves_every_column_untouched(tmp_path):
     """A rejected ``update_rows_mmap`` must not leave the file half-updated.
 
@@ -797,8 +807,6 @@ def test_rejected_mmap_update_leaves_every_column_untouched(tmp_path):
     column rewritten. Every check now runs before the file is mapped writable.
     """
     from astropy.io import fits as astropy_fits
-
-    import torchfits._C as cpp
 
     path = str(tmp_path / "partial_update.fits")
     nrows = 6
@@ -819,19 +827,19 @@ def test_rejected_mmap_update_leaves_every_column_untouched(tmp_path):
 
     before_a, before_b = column("A"), column("B")
 
-    # A is the right dtype for its 'J' column and would be written; B is float64
-    # where int32 is required, which the update rejects.
-    with pytest.raises(Exception, match="dtype mismatch"):
-        cpp.update_fits_table_rows_mmap(
-            path,
-            1,
-            {
-                "A": np.arange(nrows, dtype=np.int32) + 1000,
-                "B": np.arange(nrows, dtype=np.float64) + 7.0,
-            },
-            1,
-            nrows,
-        )
+    # A is right for its 'J' column and would be written. The update rejects B:
+    # five numbers for each cell of one, or, by 1.x, float64 for int32.
+    rejected = [np.zeros((nrows, 5), dtype=np.int32)]
+    if IS_1X:
+        rejected.append(np.arange(nrows, dtype=np.float64) + 7.0)
+    for payload in rejected:
+        with pytest.raises((RuntimeError, ValueError), match="mismatch|column 'B'"):
+            torchfits.table.update_rows(
+                path,
+                {"A": np.arange(nrows, dtype=np.int32) + 1000, "B": payload},
+                row_slice=(0, nrows),
+                mmap=True,
+            )
 
     assert np.array_equal(column("A"), before_a), (
         "the rejected update still rewrote column A: "

@@ -13,11 +13,12 @@ import pytest
 import torch
 
 import torchfits
-from torchfits._io_engine import _read_pipeline_fallback
+from torchfits_1x import module_1x
 
 
 def test_read_hdus_short_batch_result_raises_naming_path(tmp_path):
     """read_hdus must never pair tensors with the wrong headers (r4a-01)."""
+    module_1x("torchfits._C")
     path = str(tmp_path / "m.fits")
     torchfits.write(path, torch.zeros(4, 4), overwrite=True)
 
@@ -36,7 +37,7 @@ def test_read_batch_hdus_short_batch_result_falls_back_per_hdu(tmp_path, mmap):
     read must fall back per HDU and return each HDU's own pixels, in order --
     a permutation is the failure this contract exists to prevent (R2-052).
     """
-    import torchfits._C as native
+    native = module_1x("torchfits._C")
 
     path = str(tmp_path / "two.fits")
     first = torch.full((2, 2), 1.0)
@@ -56,12 +57,16 @@ def test_read_batch_hdus_short_batch_result_falls_back_per_hdu(tmp_path, mmap):
     assert torch.equal(out[1], second)
 
 
+def _fallback_module():
+    return module_1x("torchfits._io_engine._read_pipeline_fallback")
+
+
 def _fallback_kwargs(cpp, handle, read_header, **overrides):
     # The fallback classifies "this reader cannot serve the table" by the
     # native exception type (``_C.TableReaderUnsupportedError``, a
     # RuntimeError) since the torchfits RC. A bare Mock would hand it a Mock
     # instead of a type, so the faked module carries the real class.
-    import torchfits._C as native
+    native = module_1x("torchfits._C")
 
     cpp.TableReaderUnsupportedError = native.TableReaderUnsupportedError
     kwargs = dict(
@@ -93,6 +98,7 @@ def test_fallback_table_typed_dispatch_ignores_message():
     """A decode error whose message contains 'truncated' must still fall
     through to the next reader: dispatch is by exception type, never by
     message (r4a-05, Main/slice-C directive)."""
+    _read_pipeline_fallback = _fallback_module()
     cpp = mock.Mock()
     cpp.get_hdu_type.return_value = "BINARY_TABLE"
     cpp.read_fits_table.side_effect = TypeError("table data truncated beyond EOF")
@@ -113,6 +119,7 @@ def test_fallback_table_io_error_same_message_propagates_typed():
     """An OSError whose message contains 'truncated' must propagate as the
     original typed error (r4a-05): message matching previously dispatched it
     into the decode fall-through and re-wrapped it as RuntimeError."""
+    _read_pipeline_fallback = _fallback_module()
     cpp = mock.Mock()
     cpp.get_hdu_type.return_value = "BINARY_TABLE"
     cpp.read_fits_table.side_effect = OSError("table data truncated at byte 42")
@@ -133,6 +140,7 @@ def test_fallback_table_all_readers_fail_keeps_first_error():
     """When every reader fails with a decode error, the first (primary
     reader) diagnosis is what surfaces — truncation identity is preserved
     without any message sniffing (r4a-05)."""
+    _read_pipeline_fallback = _fallback_module()
     cpp = mock.Mock()
     cpp.get_hdu_type.return_value = "BINARY_TABLE"
     cpp.read_fits_table.side_effect = RuntimeError("primary: data truncated at row 5")
@@ -152,6 +160,7 @@ def test_fallback_table_all_readers_fail_keeps_first_error():
 def test_fallback_rethrows_io_errors_typed(tmp_path, monkeypatch):
     """IO errors must surface typed (FileNotFoundError), not wrapped away
     into RuntimeError by the fallback's blanket except (r4a-05)."""
+    _read_pipeline_fallback = _fallback_module()
     path = str(tmp_path / "io_err.fits")
     torchfits.write(path, torch.zeros(4, 4), overwrite=True)
 
@@ -166,7 +175,7 @@ def test_fallback_rethrows_io_errors_typed(tmp_path, monkeypatch):
 def test_image_meta_rethrows_io_errors_typed():
     """Meta probes are best-effort for decode failures but must re-raise IO
     errors typed (r4a-05)."""
-    from torchfits._io_engine import image_meta
+    image_meta = module_1x("torchfits._io_engine.image_meta")
 
     cpp = mock.Mock()
     cpp.read_shape.side_effect = FileNotFoundError("/gone.fits")
@@ -191,7 +200,7 @@ def test_image_meta_rethrows_io_errors_typed():
 def test_image_meta_invalidated_on_file_replacement(tmp_path):
     """Policy meta must not outlive the file it describes (r4a-10): replacing
     the file must invalidate the cached meta."""
-    from torchfits._io_engine import image_meta
+    image_meta = module_1x("torchfits._io_engine.image_meta")
 
     path = str(tmp_path / "swap.fits")
     torchfits.write(path, torch.zeros(4, 4), overwrite=True)  # BITPIX=-32
@@ -231,6 +240,7 @@ def test_fallback_table_dtype_parity_bit_and_unsigned(tmp_path):
 def test_fallback_table_io_error_not_retried():
     """An OSError from one table reader must re-raise instead of falling
     through to slower readers that will fail again (r4a-05)."""
+    _read_pipeline_fallback = _fallback_module()
     cpp = mock.Mock()
     cpp.get_hdu_type.return_value = "BINARY_TABLE"
     cpp.read_fits_table_rows.side_effect = OSError("disk gone")
@@ -258,6 +268,7 @@ def test_fallback_table_io_error_not_retried():
 def test_fallback_image_skips_header_read_without_return_header(monkeypatch):
     """The fallback image path must not read+parse the header it will
     discard: zero read_header calls without return_header=True (r4a-06)."""
+    _read_pipeline_fallback = _fallback_module()
     cpp = mock.Mock()
     cpp.get_hdu_type.return_value = "IMAGE"
     cpp.read_full.return_value = torch.zeros(2, 2)

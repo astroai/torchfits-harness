@@ -39,6 +39,7 @@ import pytest
 from astropy.io import fits as afits
 
 import torchfits
+from torchfits_1x import module_1x
 
 
 @pytest.fixture
@@ -214,7 +215,7 @@ def test_scan_torch_still_accepts_valid_requests(table_path):
 def test_scan_is_still_lazy(table_path):
     """Eager *validation* must not make the scan eager: no batches are read
     until the caller asks for one."""
-    import torchfits._table._read_scan as scan_mod
+    scan_mod = module_1x("torchfits._table._read_scan")
 
     calls = []
     real = scan_mod._iter_chunks_cpp_table

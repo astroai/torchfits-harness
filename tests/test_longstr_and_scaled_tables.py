@@ -10,6 +10,7 @@ import pytest
 import torch
 
 import torchfits
+from torchfits_1x import module_1x
 
 # LONGSTRN / CONTINUE header values
 
@@ -204,7 +205,7 @@ def test_concurrent_mmap_full_reads_are_consistent(tmp_path):
 def test_scan_reuses_one_mmap_reader_across_batches(tmp_path):
     """Scan with mmap=True must open the reader once and read every batch from
     it (previously re-opened + re-parsed the file per batch)."""
-    import torchfits._C as cpp
+    cpp = module_1x("torchfits._C")
     from torchfits.table import scan
 
     p = tmp_path / "batches.fits"
@@ -246,4 +247,3 @@ def test_scan_reuses_one_mmap_reader_across_batches(tmp_path):
 
 
 # NIOBUF/MINDIRECT tuning guards
-

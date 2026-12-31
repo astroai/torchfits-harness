@@ -25,9 +25,11 @@ collection (a collection error is the vacuous outcome, not evidence).
 
 from __future__ import annotations
 
+import re
 import pytest
 import torch
 from astropy.io import fits
+from torchfits_1x import IS_1X
 
 CHANNELS = 3
 PLANE = 4
@@ -341,8 +343,13 @@ def test_a_non_matching_glob_still_falls_back_to_the_literal_pattern(image):
     """
     from torchfits.data.datasets import _resolve_paths
 
-    resolved = _resolve_paths("/nonexistent-dir-xyz/*.fits")
-    assert resolved == ["/nonexistent-dir-xyz/*.fits"]
+    pattern = "/nonexistent-dir-xyz/*.fits"
+    if IS_1X:
+        assert _resolve_paths(pattern) == [pattern]
+    else:
+        # 2.0 says so at once, with the pattern in the message as well.
+        with pytest.raises(FileNotFoundError, match=re.escape(pattern)):
+            _resolve_paths(pattern)
 
 
 def test_a_remote_url_is_still_a_single_path(tmp_path_factory):

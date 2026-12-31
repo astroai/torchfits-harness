@@ -13,6 +13,7 @@ suite exercises yet.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -32,6 +33,7 @@ from torchfits import cache, transforms, where
 from torchfits.data import BandInfo, CutoutSpec
 from torchfits.hdu import TableHDU, TableHDURef, TensorHDU
 from torchfits.transforms.state import DataState, Payload
+from torchfits_1x import IS_1X
 
 pa = pytest.importorskip("pyarrow")
 
@@ -41,6 +43,13 @@ pa = pytest.importorskip("pyarrow")
 # --------------------------------------------------------------------------
 
 
+released = pytest.mark.skipif(
+    not IS_1X,
+    reason="the registry is that of the last release; the first one of 2.0 gets its own",
+)
+
+
+@released
 def test_registry_matches_installed_torchfits() -> None:
     """The tracked registry is what the installed wheel actually exports."""
     entries = surface.collect()
@@ -65,12 +74,12 @@ def test_surface_matches_whole_words_only(monkeypatch) -> None:
     assert hits[entries[2]] == ["tests/test_fake.py"]
 
 
+@released
 def test_no_public_symbol_is_unexercised() -> None:
     """Every public symbol appears in at least one test file."""
     missing, _ = surface.report(surface.collect())
-    assert not missing, (
-        "public symbols no test mentions: "
-        + ", ".join(entry.path for entry in missing)
+    assert not missing, "public symbols no test mentions: " + ", ".join(
+        entry.path for entry in missing
     )
 
 
@@ -115,7 +124,9 @@ def test_tensor_hdu_dtype_and_shape_strings(tmp_path) -> None:
 
     path = tmp_path / "img.fits"
     torchfits.write(str(path), np.arange(6, dtype=np.float32).reshape(2, 3))
-    on_disk = TensorHDU(header=torchfits.read_header(str(path), 0), source_path=str(path))
+    on_disk = TensorHDU(
+        header=torchfits.read_header(str(path), 0), source_path=str(path)
+    )
     assert on_disk.shape_str == "(2, 3)"
     assert on_disk.dtype_str == "float32"
 
@@ -123,9 +134,7 @@ def test_tensor_hdu_dtype_and_shape_strings(tmp_path) -> None:
 def test_table_hdu_ref_delete_rows_file_updates_the_file(tmp_path) -> None:
     """``TableHDURef.delete_rows_file`` drops the row and refreshes the view."""
     path = tmp_path / "delete.fits"
-    torchfits.table.write(
-        str(path), {"A": np.arange(6, dtype=np.int32)}, extname="CAT"
-    )
+    torchfits.table.write(str(path), {"A": np.arange(6, dtype=np.int32)}, extname="CAT")
     ref = TableHDURef(
         header=torchfits.read_header(str(path), 1),
         source_path=str(path),
@@ -181,7 +190,11 @@ def test_band_info_serializes_to_a_plain_dict() -> None:
 
 
 def test_cutout_spec_is_the_documented_six_tuple() -> None:
-    assert CutoutSpec == tuple[str, int, int, int, int, int]
+    if IS_1X:
+        assert CutoutSpec == tuple[str, int, int, int, int, int]
+        return
+    path, hdu = str | os.PathLike[str], int | str | tuple[str, int]
+    assert CutoutSpec == tuple[path, hdu, int, int, int, int]
 
 
 # --------------------------------------------------------------------------

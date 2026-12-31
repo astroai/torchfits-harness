@@ -48,10 +48,8 @@ fits = pytest.importorskip("astropy.io.fits")
 torch = pytest.importorskip("torch")
 
 import torchfits  # noqa: E402
-import torchfits._C as C  # noqa: E402
 import torchfits.table as table_api  # noqa: E402
-
-core = pytest.importorskip("torchfits._core")
+from torchfits_1x import module_1x  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = REPO_ROOT / "benchmarks_data"
@@ -87,7 +85,7 @@ ASTROPY_TYPE = {
 
 def _mega_frame() -> Path:
     """One real Rice-compressed frame, with the most HDUs of the sample set."""
-    return max(MEGACAM, key=lambda p: core.read_num_hdus(str(p)))
+    return max(MEGACAM, key=lambda p: torchfits.read_num_hdus(str(p)))
 
 
 @needs_corpus
@@ -102,14 +100,14 @@ def test_read_shape_matches_astropy_for_every_real_hdu() -> None:
     checked = 0
     for path in CORPUS:
         with fits.open(path) as hdul:
-            assert len(hdul) == core.read_num_hdus(str(path))
+            assert len(hdul) == torchfits.read_num_hdus(str(path))
             for hdu, hdu_obj in enumerate(hdul):
                 expected = tuple(hdu_obj.shape)
-                bitpix, shape = core.read_shape(str(path), hdu)
+                bitpix, shape = torchfits.read_shape(str(path), hdu)
                 assert tuple(shape) == expected, f"{path.name} HDU {hdu}"
                 assert bitpix != 0 or expected == ()
                 checked += 1
-    assert checked == sum(core.read_num_hdus(str(p)) for p in CORPUS) > 300
+    assert checked == sum(torchfits.read_num_hdus(str(p)) for p in CORPUS) > 300
 
 
 @needs_corpus
@@ -128,7 +126,8 @@ def test_hdu_type_matches_the_astropy_hdu_class() -> None:
                 astropy_class = type(hdu_obj).__name__
                 assert astropy_class in ASTROPY_TYPE, f"unmapped {astropy_class}"
                 assert (
-                    core.read_hdu_type(str(path), hdu) == ASTROPY_TYPE[astropy_class]
+                    torchfits.read_hdu_type(str(path), hdu)
+                    == ASTROPY_TYPE[astropy_class]
                 ), f"{path.name} HDU {hdu}: astropy {astropy_class}"
                 seen.add(astropy_class)
     assert seen  # the corpus really did exercise astropy's HDU classes
@@ -144,12 +143,13 @@ def test_image_info_is_fits_order_and_read_shape_is_row_major() -> None:
     so a caller that mixes them can be wrong for a long time without noticing.
     A real MegaCam extension is 4644x2112, so the two differ visibly.
     """
+    core = module_1x("torchfits._core")
     path = _mega_frame()
     reader = core.Metadata(str(path))
     for hdu in (1, 2):
         bitpix, naxis, naxes = reader.image_info(hdu)
         fits_order = tuple(int(naxes[i]) for i in range(naxis))
-        shape_bitpix, row_major = core.read_shape(str(path), hdu)
+        shape_bitpix, row_major = torchfits.read_shape(str(path), hdu)
         assert bitpix == shape_bitpix == 16
         assert fits_order == tuple(reversed(tuple(row_major)))
         assert row_major == (4644, 2112)
@@ -173,7 +173,7 @@ def test_megacam_compressed_extensions_decompress_to_astropy_pixels() -> None:
     different raw conventions.
     """
     path = _mega_frame()
-    num_hdus = core.read_num_hdus(str(path))
+    num_hdus = torchfits.read_num_hdus(str(path))
     hdus = sorted({1, 2, num_hdus // 2, num_hdus - 1})
     with fits.open(path) as hdul:
         for hdu in hdus:
@@ -181,7 +181,7 @@ def test_megacam_compressed_extensions_decompress_to_astropy_pixels() -> None:
             got = torchfits.read_tensor(str(path), hdu)
             assert got.dtype == torch.uint16, f"HDU {hdu}: {got.dtype}"
             assert tuple(got.shape) == expected.shape
-            assert tuple(got.shape) == core.read_shape(str(path), hdu)[1]
+            assert tuple(got.shape) == torchfits.read_shape(str(path), hdu)[1]
             np.testing.assert_array_equal(got.numpy(), expected)
             # Real data, not a blank frame: the comparison would be vacuous if
             # every extension were zeros.
@@ -197,6 +197,7 @@ def test_megacam_scale_info_matches_the_real_bscale_bzero() -> None:
     the header's own numbers, and the raw read plus that scale must reproduce
     astropy's unsigned array exactly.
     """
+    core, C = module_1x("torchfits._core"), module_1x("torchfits._C")
     path = _mega_frame()
     has_bscale, has_bzero, bscale, bzero = core.Metadata(str(path)).scale_info(1)
     with fits.open(path) as hdul:
@@ -242,12 +243,14 @@ def test_megacam_raw_compressed_table_matches_astropy() -> None:
     mine = arrow_table.column("COMPRESSED_DATA").to_numpy(zero_copy_only=False)
     with fits.open(path, disable_image_compression=True) as hdul:
         raw = hdul[1].data
-        assert raw.shape[0] == core.read_nrows(str(path), 1) == arrow_table.num_rows
+        assert (
+            raw.shape[0] == torchfits.read_nrows(str(path), 1) == arrow_table.num_rows
+        )
         theirs = [np.asarray(tile) for tile in raw["COMPRESSED_DATA"]]
 
     assert len(mine) == len(theirs) == 4644
     lengths = np.array([len(tile) for tile in mine])
-    tform = core.read_table_info(str(path), 1)["tforms"][0]
+    tform = torchfits.read_table_info(str(path), 1)["tforms"][0]
     bound = int(tform[tform.index("(") + 1 : -1])
     assert tform.startswith("1PB(")
     assert lengths.max() == bound, "the longest tile fills the declared TFORM bound"
@@ -275,9 +278,9 @@ def test_megacam_tiles_are_variable_length_across_the_whole_corpus() -> None:
     for path in MEGACAM:
         tiles = table_api.read(str(path), 1).column("COMPRESSED_DATA")
         lengths = np.array([len(tile) for tile in tiles.to_numpy(zero_copy_only=False)])
-        tform = core.read_table_info(str(path), 1)["tforms"][0]
+        tform = torchfits.read_table_info(str(path), 1)["tforms"][0]
         bound = int(tform[tform.index("(") + 1 : -1])
-        assert core.read_nrows(str(path), 1) == tiles.length() == 4644
+        assert torchfits.read_nrows(str(path), 1) == tiles.length() == 4644
         assert lengths.max() == bound, path.name
         assert lengths.min() <= lengths.max()
         assert len(set(lengths.tolist())) > 50, path.name
@@ -302,7 +305,7 @@ def test_megapipe_mosaic_pixels_match_astropy() -> None:
     The strided sample then covers the whole mosaic, including the blank
     borders where the sky is zero, for the cost of 221x229 values.
     """
-    path = max(MEGAPIPE, key=lambda p: core.read_shape(str(p), 0)[1][0])
+    path = max(MEGAPIPE, key=lambda p: torchfits.read_shape(str(p), 0)[1][0])
     image = torchfits.read_tensor(str(path), 0)
     height, width = (int(dim) for dim in image.shape)
     assert (height, width) == (21404, 20347)
@@ -371,6 +374,7 @@ def test_public_read_and_table_agree_on_real_metadata() -> None:
             "real CFHT sample data absent; run scripts/fetch_cfht_megacam_sample.sh "
             "and scripts/fetch_cfht_megapipe_sample.sh"
         )
+    core = module_1x("torchfits._core")
     for path in CORPUS:
         assert torchfits.read_num_hdus(str(path)) == core.read_num_hdus(str(path))
         header = torchfits.read_header(str(path), 0)
@@ -411,11 +415,11 @@ def test_real_reads_do_not_mutate_the_files() -> None:
             "size": path.stat().st_size,
             "mtime_ns": path.stat().st_mtime_ns,
         }
-        for hdu in range(core.read_num_hdus(str(path))):
-            core.read_header_dict(str(path), hdu)
-            core.read_shape(str(path), hdu)
+        for hdu in range(torchfits.read_num_hdus(str(path))):
+            torchfits.read_header(str(path), hdu)
+            torchfits.read_shape(str(path), hdu)
         torchfits.read_header(str(path), 0)
-        if core.read_num_hdus(str(path)) > 1:
+        if torchfits.read_num_hdus(str(path)) > 1:
             table_api.read(str(path), 1)
         torchfits.read_tensor(str(path), 1 if path is frame else 0)
         after = path.stat()

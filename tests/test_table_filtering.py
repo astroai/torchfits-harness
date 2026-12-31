@@ -1,6 +1,7 @@
 import pytest
 import numpy as np
 from astropy.io import fits
+from torchfits_1x import IS_1X, module_1x, only_1x
 
 
 @pytest.fixture
@@ -29,13 +30,10 @@ def fits_file(tmp_path):
 
 
 def test_filter_lt(fits_file):
-    import torchfits._cpp
+    from torchfits import table
 
     # MAG < 50.0. linspace(0,100,1000): i * 100/999 < 50 => i <= 499 (500 rows).
-    filters = [("MAG", "<", 50.0)]
-    cols = ["ID", "MAG"]
-
-    data = torchfits._cpp.read_fits_table_filtered(fits_file, 1, cols, filters)
+    data = table.read_torch(fits_file, columns=["ID", "MAG"], where="MAG < 50.0")
 
     assert "ID" in data
     assert "MAG" in data
@@ -49,12 +47,9 @@ def test_filter_lt(fits_file):
 
 
 def test_filter_gt(fits_file):
-    import torchfits._cpp
+    from torchfits import table
 
-    filters = [("ID", ">", 800)]
-    cols = ["ID"]
-
-    data = torchfits._cpp.read_fits_table_filtered(fits_file, 1, cols, filters)
+    data = table.read_torch(fits_file, columns=["ID"], where="ID > 800")
     ids = data["ID"]
 
     # 801 to 999 -> 199 items
@@ -130,20 +125,17 @@ def test_read_torch_where_zero_match_keeps_schema(fits_file):
 
 
 def test_filter_eq(fits_file):
-    import torchfits._cpp
+    from torchfits import table
 
-    filters = [("ID", "==", 500)]
-    data = torchfits._cpp.read_fits_table_filtered(fits_file, 1, ["ID"], filters)
+    data = table.read_torch(fits_file, columns=["ID"], where="ID == 500")
     assert len(data["ID"]) == 1
     assert data["ID"][0].item() == 500
 
 
 def test_filter_compound(fits_file):
-    import torchfits._cpp
+    from torchfits import table
 
-    # ID > 100 AND ID < 200
-    filters = [("ID", ">", 100), ("ID", "<", 200)]
-    data = torchfits._cpp.read_fits_table_filtered(fits_file, 1, ["ID"], filters)
+    data = table.read_torch(fits_file, columns=["ID"], where="ID > 100 AND ID < 200")
     ids = data["ID"]
 
     assert len(ids) == 99  # 101 to 199
@@ -191,11 +183,10 @@ def test_where_preserves_tnull_nulls(tmp_path):
 
 
 def test_filter_short(fits_file):
-    import torchfits._cpp
+    from torchfits import table
 
     # SHORT_VAL is int16. Filter on it.
-    filters = [("SHORT_VAL", "==", 10)]
-    data = torchfits._cpp.read_fits_table_filtered(fits_file, 1, ["SHORT_VAL"], filters)
+    data = table.read_torch(fits_file, columns=["SHORT_VAL"], where="SHORT_VAL == 10")
     assert len(data["SHORT_VAL"]) == 1
     assert data["SHORT_VAL"][0].item() == 10
 
@@ -510,8 +501,6 @@ def test_empty_result_preserves_unnamed_columns(tmp_path):
 def test_capability_check_covers_unnamed_columns(tmp_path):
     """Unnamed vector columns must disqualify the scalar-only fast paths
     (r5a-04); the check used to skip every TTYPE-less column."""
-    from torchfits._table._read_schema import _can_use_mmap_row_path_for_full_read
-
     path = str(tmp_path / "unnamed_vec.fits")
     hdu = fits.BinTableHDU.from_columns(
         [
@@ -527,12 +516,22 @@ def test_capability_check_covers_unnamed_columns(tmp_path):
     with fits.open(path, mode="update") as hd:
         del hd[1].header["TTYPE2"]
 
-    assert _can_use_mmap_row_path_for_full_read(path, 1, None) is False
+    import torchfits.table as table
+
+    want = np.arange(20, dtype=np.int32).reshape(4, 5)
+    for mmap in (False, True):
+        got = table.read_torch(path, hdu=1, mmap=mmap)["COL2"]
+        assert np.array_equal(np.asarray(got), want)
+    if IS_1X:
+        schema = module_1x("torchfits._table._read_schema")
+        assert schema._can_use_mmap_row_path_for_full_read(path, 1, None) is False
 
 
+@only_1x
 def test_io_errors_propagate_from_read_and_scan(numeric_fits, monkeypatch):
     """A header-level OSError must surface instead of silently degrading the
-    read (r5a-05): the decode fallbacks only swallow decode errors."""
+    read (r5a-05): the decode fallbacks only swallow decode errors. (2.0 reads
+    the header with the rows, and never calls ``read_header``.)"""
     import torchfits
     import torchfits.table as table
 
@@ -559,8 +558,8 @@ class _StubReader:
 def test_read_ranges_short_segment_raises():
     """A short segment must raise, never silently splice list buffers (r5a-06)."""
     import torch
-    from torchfits._table.engine import _read_ranges_as_chunk
 
+    _read_ranges_as_chunk = module_1x("torchfits._table.engine")._read_ranges_as_chunk
     reader = _StubReader([{"T": torch.tensor([1, 2]), "L": [1, 2]}])
     with pytest.raises(RuntimeError, match="segment"):
         _read_ranges_as_chunk(reader, ["T", "L"], [(0, 3)])
@@ -569,8 +568,8 @@ def test_read_ranges_short_segment_raises():
 def test_read_ranges_empty_segment_raises():
     """Rows of an empty segment must never surface as zeros/None (r5a-06)."""
     import torch
-    from torchfits._table.engine import _read_ranges_as_chunk
 
+    _read_ranges_as_chunk = module_1x("torchfits._table.engine")._read_ranges_as_chunk
     reader = _StubReader([{"T": torch.tensor([1, 2]), "L": [1, 2]}, {}])
     with pytest.raises(RuntimeError, match="segment"):
         _read_ranges_as_chunk(reader, ["T", "L"], [(0, 2), (5, 1)])
@@ -579,8 +578,8 @@ def test_read_ranges_empty_segment_raises():
 def test_read_ranges_zero_length_ranges_ok():
     """Zero-length coalesced ranges are harmless (r5a-06 pin)."""
     import torch
-    from torchfits._table.engine import _read_ranges_as_chunk
 
+    _read_ranges_as_chunk = module_1x("torchfits._table.engine")._read_ranges_as_chunk
     reader = _StubReader(
         [{"T": torch.tensor([1, 2]), "L": [1, 2]}, {"T": torch.tensor([5]), "L": [5]}]
     )
@@ -613,7 +612,7 @@ def test_complex_projection_columns_are_served(tmp_path):
     assert t["ID"].to_pylist() == [0, 1]
     with pytest.raises(NotImplementedError, match="complex"):
         table.read(path)
-    with pytest.raises(NotImplementedError, match="complex"):
+    with pytest.raises((NotImplementedError, ValueError), match="complex"):
         table.read(path, columns=["ID"], where="CX > 1")
 
 
@@ -650,7 +649,8 @@ def test_fallback_table_opens_file_once_per_call(tmp_path):
     from unittest import mock
 
     import torchfits
-    import torchfits._C as cpp
+
+    cpp = module_1x("torchfits._C")
 
     path = str(tmp_path / "count.fits")
     fits.BinTableHDU.from_columns(

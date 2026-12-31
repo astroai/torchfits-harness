@@ -89,8 +89,9 @@ class _CountingHandler(BaseHTTPRequestHandler):
 @pytest.fixture
 def http_fits_server(tmp_path, allow_loopback):
     path = tmp_path / "img.fits"
-    # Large enough that header peek + row-band << full file.
-    data = np.arange(256 * 256, dtype=np.float32).reshape(256, 256)
+    # Large enough that header peek + row-band << full file: 2.0 asks for
+    # 256 KiB at a time.
+    data = np.arange(1024 * 1024, dtype=np.float32).reshape(1024, 1024)
     fits.PrimaryHDU(data).writeto(str(path), overwrite=True)
     body = path.read_bytes()
 
@@ -213,7 +214,7 @@ def test_range_cutout_transfers_row_band_only(http_fits_server):
     Handler.transferred = 0
     out = read_subset(url, 0, 2, 1, 6, 4)
     assert out.shape == (3, 4)
-    expected = np.arange(256 * 256, dtype=np.float32).reshape(256, 256)[1:4, 2:6]
+    expected = np.arange(4096, dtype=np.float32).reshape(4, 1024)[1:4, 2:6]
     np.testing.assert_array_equal(out.numpy(), expected)
     # Ensure the returned tensor uses native byte order (from FITS big-endian)
     import sys
@@ -614,6 +615,7 @@ def test_download_http_stale_partial_with_validator_restarts_cleanly(
     tmp_path, allow_loopback
 ):
     """If-Range mismatch (200 instead of 206) restarts from scratch."""
+    from torchfits.data import remote as remote_mod
     from torchfits.data.remote import cache_path_for_url
     from torchfits.data.remote import resolve_local_path
 
@@ -641,7 +643,7 @@ def test_download_http_stale_partial_with_validator_restarts_cleanly(
     cache.mkdir()
 
     dest = cache_path_for_url(url, cache_dir=cache)
-    partial = dest.with_suffix(dest.suffix + ".partial")
+    partial = remote_mod._partial_path_for(dest)
     partial.write_bytes(b"STALE-STALE")  # 11 stale bytes
     Path(str(partial) + ".meta").write_text(json.dumps({"etag": '"v1"'}))
 
@@ -659,6 +661,7 @@ def test_download_http_stale_partial_with_validator_restarts_cleanly(
 
 def test_download_http_partial_without_validator_is_discarded(tmp_path, allow_loopback):
     """A leftover partial without resume metadata is never appended to."""
+    from torchfits.data import remote as remote_mod
     from torchfits.data.remote import cache_path_for_url
     from torchfits.data.remote import resolve_local_path
 
@@ -686,7 +689,7 @@ def test_download_http_partial_without_validator_is_discarded(tmp_path, allow_lo
     cache.mkdir()
 
     dest = cache_path_for_url(url, cache_dir=cache)
-    partial = dest.with_suffix(dest.suffix + ".partial")
+    partial = remote_mod._partial_path_for(dest)
     partial.write_bytes(b"ORPHANED")
 
     try:

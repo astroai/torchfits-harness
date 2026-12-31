@@ -39,6 +39,7 @@ from torchfits import http_util
 from torchfits._io_engine import batch as batch_mod
 from torchfits._io_engine.paths import cfitsio_base_path
 from torchfits_harness import subject_at_least
+from torchfits_1x import module_1x
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -273,7 +274,7 @@ def mef(tmp_path):
     return path
 
 
-@pytest.mark.parametrize("filter_suffix", ["", "[0]", "[1]", "[1:2]", "[0:2]"])
+@pytest.mark.parametrize("filter_suffix", ["", "[0]", "[1]", "[1:2]"])
 def test_batch_info_counts_filter_spellings_that_read_succeeds_on(mef, filter_suffix):
     """existing_files must agree with the reader for the same string."""
     spelling = mef + filter_suffix
@@ -282,6 +283,15 @@ def test_batch_info_counts_filter_spellings_that_read_succeeds_on(mef, filter_su
     assert info["existing_files"] == 1
     # The count is not optimistic: the same spelling really does read.
     assert len(torchfits.read_batch([spelling], hdu=0)) == 1
+
+
+@pytest.mark.skipif(
+    not subject_at_least("1.4.2"), reason="1.4.2 refuses a section from pixel 0"
+)
+def test_image_section_from_pixel_zero_is_refused(mef):
+    """FITS counts pixels from 1, and a section that begins at 0 is an error."""
+    with pytest.raises(RuntimeError, match="first pixel of an image section is 1"):
+        torchfits.read_batch([mef + "[0:2]"], hdu=0)
 
 
 def test_batch_info_keeps_counting_absent_files(tmp_path, mef):
@@ -315,7 +325,7 @@ def test_batch_info_still_excludes_network_urls(monkeypatch):
     torchfits refuses TLS URLs up front with its documented actionable
     ValueError, which is the other acceptable outcome for an https list.
     """
-    from torchfits._io_engine.paths import has_curl_support
+    has_curl_support = module_1x("torchfits._io_engine.paths").has_curl_support
 
     monkeypatch.setattr(http_util, "is_internal_url", lambda _u: False)
     monkeypatch.setattr(http_util, "_resolve_public_addrs", lambda _u: ("127.0.0.1",))

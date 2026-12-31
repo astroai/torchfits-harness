@@ -12,6 +12,7 @@ import torch
 
 import torchfits
 from torchfits_harness import subject_at_least
+from torchfits_1x import IS_1X
 
 
 def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -74,7 +75,8 @@ def test_header_text_dumps_all_hdus_formatted(tmp_path):
     result = _run_cli("header", str(path))
     assert result.returncode == 0, result.stderr
     assert f"# HDU 0 (PRIMARY) in {path}:" in result.stdout
-    assert f"# HDU 1 (HDU1) in {path}:" in result.stdout
+    unnamed = "HDU 1 (HDU1)" if IS_1X else "HDU 1"
+    assert f"# {unnamed} in {path}:" in result.stdout
     assert "SIMPLE  =" in result.stdout
     assert "XTENSION=" in result.stdout
     assert "SIMPLE  =                    T" in result.stdout
@@ -896,7 +898,7 @@ def test_compress_algorithm_gzip(image_fits, tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert out.is_file()
-    hdr = torchfits.read_header(str(out), 1)
+    hdr = torchfits.read_header(str(out), 1, decompress=False)
     zimage = str(hdr.get("ZIMAGE", "")).upper()
     zcmptype = str(hdr.get("ZCMPTYPE", "")).upper()
     # Both halves are asserted separately on purpose. This used to be
@@ -963,11 +965,11 @@ def test_setkey_delete_preserves_tile_compression(tmp_path):
         overwrite=True,
         compress="RICE_1",
     )
-    before = torchfits.read_header(str(path), 1)
+    before = torchfits.read_header(str(path), 1, decompress=False)
     assert str(before.get("ZCMPTYPE", "")).upper().startswith("RICE")
     result = _run_cli("setkey", str(path), "--delete", "FOO", "-e", "1")
     assert result.returncode == 0, result.stderr
-    after = torchfits.read_header(str(path), 1)
+    after = torchfits.read_header(str(path), 1, decompress=False)
     assert "FOO" not in after
     assert after.get("OBJECT") == "KEEP"
     assert str(after.get("ZCMPTYPE", "")).upper().startswith("RICE")
@@ -1129,7 +1131,9 @@ def test_copy_blocks_internal_ssrf(tmp_path):
 
     result = _run_cli("copy", "ftp://192.168.1.1/x.fits", str(dest))
     assert result.returncode == 3, result.stderr
-    assert "access to internal or private networks is blocked" in result.stderr
+    # 2.0 reads no ftp:// URL, private or not.
+    blocked = "access to internal or private networks is blocked"
+    assert (blocked if IS_1X else "unsupported URL scheme 'ftp'") in result.stderr
     assert not dest.exists()
 
     result = _run_cli("copy", "HTTP://127.0.0.1:9/x.fits", str(dest))
@@ -1142,7 +1146,8 @@ def test_cli_rejects_ftp_remote_paths():
     """CLI local-file commands must reject ftp:// (not only http/https/vos)."""
     result = _run_cli("info", "ftp://example.com/x.fits")
     assert result.returncode == 3
-    assert "remote paths are not supported" in result.stderr
+    refused = "remote paths are not supported" if IS_1X else "unsupported URL scheme"
+    assert refused in result.stderr
 
 
 def test_cli_arith_hdu2_reuses_operand(tmp_path) -> None:

@@ -1,5 +1,5 @@
 """Image/file engine edges: cross-path read agreement, snapshot semantics,
-and zero-pixel boundaries for the FITSFile/SubsetReader C++ layer.
+and zero-pixel boundaries of whole reads, cutouts and open files.
 
 Every assertion here pins observable behavior a plausible engine bug would
 violate: silent cross-path disagreement on decoded pixels, cross-generation
@@ -16,8 +16,8 @@ import pytest
 
 torch = pytest.importorskip("torch")
 import torchfits  # noqa: E402
-from torchfits import _cpp  # noqa: E402
 from astropy.io import fits as afits  # noqa: E402
+from torchfits_1x import IS_1X, module_1x  # noqa: E402
 
 
 def _assert_bits_equal(got: np.ndarray, want: np.ndarray, label: str) -> None:
@@ -45,21 +45,44 @@ def _assert_bits_equal(got: np.ndarray, want: np.ndarray, label: str) -> None:
 
 
 def _write_compressed_float(path, arr, algorithm):
-    _cpp.write_fits_file_compressed_images(
-        str(path), [{"data": arr, "header": {}}], True, algorithm
-    )
+    data = torch.from_numpy(arr.astype(np.float32))
+    torchfits.write(str(path), data, overwrite=True, compress=algorithm)
+
+
+def _open_read(path, hdu):
+    with torchfits.open(str(path)) as hdul:
+        return np.asarray(hdul[hdu].to_tensor())
+
+
+def _reader_cutout(path, hdu, box):
+    with torchfits.open_subset_reader(str(path), hdu=hdu) as reader:
+        return np.asarray(reader(*box))
 
 
 def _image_read_paths(path, hdu, width, height):
-    return {
-        "read_full": lambda: np.asarray(_cpp.read_full(str(path), hdu, True)),
-        "SubsetReader": lambda: np.asarray(
-            _cpp.SubsetReader(str(path), hdu).read(0, 0, width, height)
-        ),
-        "read_subset": lambda: np.asarray(
-            _cpp.open_fits_file(str(path), "r").read_subset(hdu, 0, 0, width, height)
-        ),
+    """Every way to the pixels of one image, by name."""
+    path = str(path)
+    box = (0, 0, width, height)
+    paths = {
+        "read": lambda: np.asarray(torchfits.read(path, hdu=hdu)),
+        "read mmap": lambda: np.asarray(torchfits.read(path, hdu=hdu, mmap=True)),
+        "read_tensor": lambda: np.asarray(torchfits.read_tensor(path, hdu=hdu)),
+        "open": lambda: _open_read(path, hdu),
+        "read_subset": lambda: np.asarray(torchfits.read_subset(path, hdu, *box)),
+        "open_subset_reader": lambda: _reader_cutout(path, hdu, box),
     }
+    if IS_1X:
+        cpp = module_1x("torchfits._cpp")
+        paths |= {
+            "_cpp.read_full": lambda: np.asarray(cpp.read_full(path, hdu, True)),
+            "_cpp.SubsetReader": lambda: np.asarray(
+                cpp.SubsetReader(path, hdu).read(*box)
+            ),
+            "_cpp.FITSFile": lambda: np.asarray(
+                cpp.open_fits_file(path, "r").read_subset(hdu, *box)
+            ),
+        }
+    return paths
 
 
 @pytest.mark.parametrize("algorithm", ["GZIP_1", "RICE_1"])
@@ -114,6 +137,7 @@ def test_handle_read_returns_open_time_snapshot_after_replace(tmp_path):
     generation it opened (open-time snapshot semantics, as documented for
     SubsetReader in _io_engine/http_subset.py), never bytes from a file that
     replaced the path after open (r9b-04)."""
+    _cpp = module_1x("torchfits._cpp")
     path = tmp_path / "snap.fits"
     afits.PrimaryHDU(data=np.ones((100, 100), dtype=np.int16)).writeto(path)
     fh = _cpp.open_fits_file(str(path), "r")
@@ -132,6 +156,23 @@ def test_handle_read_returns_open_time_snapshot_after_replace(tmp_path):
     )
 
 
+def test_open_file_never_returns_foreign_pixels_after_replace(tmp_path):
+    """The public side of r9b-04: an open file whose path was replaced gives
+    the pixels that it was opened on, or an error, and never a mix."""
+    path = tmp_path / "snap.fits"
+    afits.PrimaryHDU(data=np.ones((100, 100), dtype=np.int16)).writeto(path)
+    with torchfits.open(str(path)) as hdul:
+        new_path = tmp_path / "snap_new.fits"
+        afits.PrimaryHDU(data=np.full((200, 200), 7, dtype=np.int16)).writeto(new_path)
+        os.replace(new_path, path)
+        try:
+            got = np.asarray(hdul[0].to_tensor())
+        except (OSError, RuntimeError):
+            return
+    assert got.shape == (100, 100)
+    assert np.all(got == 1), np.unique(got).tolist()
+
+
 def test_subset_reader_refuses_replaced_file_bytes(tmp_path):
     """A SubsetReader must never serve pixels from a file that replaced the
     path after it was opened (r9b-04).
@@ -147,7 +188,7 @@ def test_subset_reader_refuses_replaced_file_bytes(tmp_path):
     with open(path, "rb+") as fh:
         fh.truncate(2880)  # header only: no pixels of this generation exist
     try:
-        reader = _cpp.SubsetReader(str(path), 0)
+        reader = torchfits.open_subset_reader(str(path), hdu=0)
     except RuntimeError as exc:
         assert "truncated" in str(exc)
         return
@@ -156,9 +197,9 @@ def test_subset_reader_refuses_replaced_file_bytes(tmp_path):
         afits.PrimaryHDU(data=np.full((200, 200), 7, dtype=np.int16)).writeto(new_path)
         os.replace(new_path, path)
         # Model an observed replacement (the shared meta validated the change).
-        _cpp.clear_shared_read_meta_cache()
+        torchfits.cache.clear_cache()
         with pytest.raises(RuntimeError):
-            reader.read(0, 0, 4, 4)
+            reader(0, 0, 4, 4)
     finally:
         reader.close()
 
@@ -168,13 +209,13 @@ def test_subset_reader_keeps_open_time_snapshot_after_replace(tmp_path):
     keeps returning that generation's pixels after the path is replaced."""
     path = tmp_path / "sub_snap_ok.fits"
     afits.PrimaryHDU(data=np.ones((100, 100), dtype=np.int16)).writeto(path)
-    reader = _cpp.SubsetReader(str(path), 0)
+    reader = torchfits.open_subset_reader(str(path), hdu=0)
     try:
         new_path = tmp_path / "sub_snap_ok_new.fits"
         afits.PrimaryHDU(data=np.full((200, 200), 7, dtype=np.int16)).writeto(new_path)
         os.replace(new_path, path)
-        _cpp.clear_shared_read_meta_cache()
-        got = np.asarray(reader.read(0, 0, 4, 4))
+        torchfits.cache.clear_cache()
+        got = np.asarray(reader(0, 0, 4, 4))
     finally:
         reader.close()
     assert got.shape == (4, 4)
@@ -188,21 +229,14 @@ def test_zero_pixel_image_and_empty_box_shapes(tmp_path):
     afits.HDUList(
         [afits.PrimaryHDU(), afits.ImageHDU(data=np.zeros((5, 0), np.float32))]
     ).writeto(path)
-    assert np.asarray(_cpp.read_full(str(path), 1, True)).shape == (5, 0)
-    fh = _cpp.open_fits_file(str(path), "r")
-    try:
-        assert np.asarray(fh.read_subset(1, 0, 0, 3, 5)).shape == (5, 0)
-    finally:
-        fh.close()
-    reader = _cpp.SubsetReader(str(path), 1)
-    try:
-        assert np.asarray(reader.read(0, 0, 3, 5)).shape == (5, 0)
-    finally:
-        reader.close()
+    for name, fn in _image_read_paths(path, 1, 3, 5).items():
+        assert fn().shape == (5, 0), name
 
     empty_primary = tmp_path / "empty_primary.fits"
     afits.PrimaryHDU().writeto(empty_primary)
-    assert np.asarray(_cpp.read_full(str(empty_primary), 0, True)).shape == (0,)
+    for mmap in (False, True):
+        got = torchfits.read(str(empty_primary), hdu=0, mmap=mmap)
+        assert tuple(got.shape) == (0,)
 
 
 def test_table_hdu_through_image_readers_raises(tmp_path):
@@ -214,8 +248,19 @@ def test_table_hdu_through_image_readers_raises(tmp_path):
         path
     )
     with pytest.raises(RuntimeError):
-        _cpp.read_full(str(path), 1, True)
-    with pytest.raises(RuntimeError):
-        _cpp.SubsetReader(str(path), 1)
-    with pytest.raises(RuntimeError):
         torchfits.read_tensor(str(path), hdu=1)
+    with pytest.raises(RuntimeError):
+        torchfits.read_subset(str(path), 1, 0, 0, 2, 2)
+    with pytest.raises(RuntimeError):
+        _reader_cutout(path, 1, (0, 0, 2, 2))
+
+
+def test_table_hdu_through_the_binding_raises(tmp_path):
+    cpp = module_1x("torchfits._cpp")
+    path = str(tmp_path / "table_hdu.fits")
+    cols = [afits.Column(name="A", format="J", array=np.arange(5))]
+    afits.BinTableHDU.from_columns(cols).writeto(path)
+    with pytest.raises(RuntimeError):
+        cpp.read_full(path, 1, True)
+    with pytest.raises(RuntimeError):
+        cpp.SubsetReader(path, 1)
